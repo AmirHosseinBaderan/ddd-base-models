@@ -4,7 +4,7 @@ A small, opinionated Domain-Driven Design toolkit for .NET 8 built on top of Ent
 It provides base model types, a domain-event dispatcher, a classic and a **fluent** CUD (Create/Update/Delete)
 service, the Specification pattern, pagination helpers, and a dynamic DTO builder.
 
-> Package: `DDD.BaseModels` (v1.7.0) · Target framework: `net8.0` · Depends on `Microsoft.EntityFrameworkCore` 8.
+> Package: `DDD.BaseModels` (v1.9.0) · Target framework: `net8.0` · Depends on `Microsoft.EntityFrameworkCore` 8.0.19 and `Microsoft.EntityFrameworkCore.Relational` 8.0.19.
 
 ---
 
@@ -106,9 +106,14 @@ Every mutating method **saves immediately** (unless a transaction is active — 
 - `Task<bool> UpdateAsync(TEntity entity)` / `UpdateAsync(IEnumerable<TEntity> entities)`
 - `Task<bool> DeleteAsync(object id)` / `DeleteAsync(TEntity entity)` / `DeleteAsync(IEnumerable<TEntity> entities)` / `DeleteAsync(Expression<Func<TEntity,bool>> where)`
 - `Task<bool> SaveAsync(CancellationToken)` — flushes pending changes (no-op when a transaction is active).
+- `bool IsInTransaction` — `true` while a transaction started by this service is active.
 - `Task<bool> BeginTransactionAsync(CancellationToken)` — starts a transaction (defers saves).
+- `Task<bool> BeginTransactionAsync(CudTransactionOptions? options, CancellationToken)` — starts a transaction with options (e.g. isolation level); joins the active transaction if one is already open.
 - `Task<bool> CommitAsync(CancellationToken)` — saves and commits the transaction.
-- `Task RollbackAsync(CancellationToken)` — rolls back the transaction.
+- `Task RollbackAsync(CancellationToken)` — rolls back the transaction and detaches tracked changes so they cannot be flushed by a later save.
+- Transactional (scoped) helpers — run work inside a transaction (see §6):
+  - `Task<bool> ExecuteInTransactionAsync(Func<Task<bool>> work, CudTransactionOptions? options = null, CancellationToken)` — commits when `work` returns `true`, rolls back when it returns `false` or throws (rethrown).
+  - `Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> work, CudTransactionOptions? options = null, CancellationToken)` — commits and returns the result; rolls back and rethrows on failure.
 - Functional helpers:
   - `Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity,bool>> existExpression, Func<TResult> exist, Func<TEntity> create, Func<TEntity?,TResult> final)`
   - `Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity,bool>> existExpression, Func<TResult> exist, Func<TEntity> create, Func<TEntity?,Task<TResult>> final)`
@@ -190,12 +195,12 @@ Both `IBaseCud` and `IFluentCud` support explicit transactions **without any ext
 Internally they open an EF Core `IDbContextTransaction` and flip an `_autoSave` flag so that
 individual operations are **deferred** until you commit.
 
-**Flow**
+**Manual flow**
 1. `BeginTransactionAsync()` — opens a transaction and stops auto-saving after each operation.
 2. Perform any number of `InsertAsync` / `UpdateAsync` / `DeleteAsync` (or fluent `AddAsync`/etc.).
 3. `CommitAsync()` — saves everything in one `SaveChangesAsync` and commits the transaction.
    On failure it automatically rolls back.
-4. `RollbackAsync()` — discards pending changes and ends the transaction.
+4. `RollbackAsync()` — discards pending changes, detaches tracked entities, and ends the transaction.
 
 ```csharp
 // Classic
@@ -212,6 +217,56 @@ await _cud.CommitAsync();
 ```
 
 When no transaction is active, every operation saves immediately — existing behavior is unchanged.
+`IsInTransaction` tells you whether a transaction started by the service is currently active.
+
+### Transaction options (`CudTransactionOptions`)
+
+`BeginTransactionAsync` also accepts a `CudTransactionOptions` with an optional
+`IsolationLevel` (`null` = provider default). An unsupported level for your provider surfaces
+the provider's exception (e.g. SQLite rejects `Chaos` and `Snapshot`).
+
+```csharp
+using System.Data;
+
+await cud.BeginTransactionAsync(new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
+await cud.InsertAsync(order);
+await cud.CommitAsync();
+```
+
+### Scoped transactions (`ExecuteInTransactionAsync`)
+
+`ExecuteInTransactionAsync` wraps the manual flow: it begins a transaction, runs your work with
+saves deferred, then commits — or rolls back when the work returns `false` or throws (the
+exception is rethrown). Because classic CUD operations return `false` instead of throwing on
+error, the `Func<Task<bool>>` overload is the natural fit: return `false` to roll everything back.
+
+```csharp
+// Bool overload: false (or a throw) rolls back
+var ok = await cud.ExecuteInTransactionAsync(async () =>
+{
+    var orderOk = await cud.InsertAsync(order);
+    var itemOk = await cud.InsertAsync(orderItem);
+    return orderOk && itemOk;
+});
+
+// Generic overload: commits and returns the result; throws roll back
+var orderId = await cud.ExecuteInTransactionAsync(async () =>
+{
+    await cud.InsertAsync(order);
+    await cud.InsertAsync(orderItem);
+    return order.Id;
+});
+```
+
+Nesting joins the ambient transaction instead of starting a new one: an inner
+`ExecuteInTransactionAsync` (or a second `BeginTransactionAsync`) is a no-op, and only the
+outermost call commits or rolls back. So an inner `false` only rolls back when the outer work
+also returns `false` (or throws).
+
+`IFluentCud` mirrors all of the above (`ExecuteInTransactionAsync`, `BeginTransactionAsync(options)`,
+`IsInTransaction`). Note that fluent `DispatchEvent` callbacks still fire as each operation runs —
+before the commit — so if a later operation fails and the transaction rolls back, already-dispatched
+events are not recalled.
 
 ---
 
@@ -312,6 +367,7 @@ order.ToDtoBuilder().ApplyProfile(new OrderProfile()).Build();
 
 ### CUD (`DDD.BaseModels.Service`)
 - `IBaseCud<TContext,TEntity>` / `BaseCud<TContext,TEntity>` — classic CUD + transactions.
+- `CudTransactionOptions` — transaction options (`IsolationLevel`) for `BeginTransactionAsync` / `ExecuteInTransactionAsync`.
 - `IFluentCud<TContext,TEntity>` / `FluentCud<TContext,TEntity>` — fluent CUD + event dispatch + transactions.
 - `IFluentCudOperation<TContext,TEntity>` / `FluentCudOperation<TContext,TEntity>` — awaitable, chainable operation result with `DispatchEvent` overloads.
 
