@@ -229,9 +229,10 @@ public interface IUnitOfWork
 {
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Dispatches (and on success clears) events still pending on
-    /// tracked aggregates — the retry/manual path after a post-commit
-    /// handler failure. No-op while a transaction is active.</summary>
+    /// <summary>Drains the scoped pending-event queue only (no tracker rescan)
+    /// — the retry/manual path after a post-commit handler failure. No-op
+    /// while a transaction is active; throws DomainEventDispatchException on
+    /// handler failure.</summary>
     Task DispatchPendingEventsAsync(CancellationToken cancellationToken = default);
 }
 
@@ -251,10 +252,15 @@ public sealed record TransactionOptions
 ///     SaveChangesAsync, commit — runs inside ONE
 ///     context.Database.CreateExecutionStrategy().ExecuteAsync(...) call, so
 ///     retrying providers (e.g. SQL Server) can retry begin+commit together.
-/// (c) On each retry attempt the runner clears the ChangeTracker before
-///     re-running the work. Consequence: the work delegate must create/track
-///     its aggregates inside the delegate on every attempt (entities captured
-///     from outside would be detached by the clear and silently not saved).
+/// (c) Retry ordering (binding): inside the single strategy delegate, each
+///     attempt clears the ChangeTracker and the pending snapshot, begins the
+///     transaction, runs the work, saves, commits; on failure it disposes
+///     the transaction (rollback), then clears tracker and snapshot, then
+///     rethrows. Event dispatch happens strictly AFTER the strategy call
+///     returns, outside the delegate, so a retry can never dispatch twice.
+///     Consequence: the work delegate must create/track its aggregates inside
+///     the delegate on every attempt (entities captured from outside would be
+///     detached by the clear and silently not saved).
 /// (d) The runner always calls SaveChangesAsync after the work succeeds
 ///     (and before commit) — work never saves implicitly itself; a failed
 ///     Result from the work rolls back without saving.
@@ -371,6 +377,11 @@ Proposed single mechanism:
 
 - The EF `IUnitOfWork` keeps a **scoped pending-event queue** for the whole
   scope; the `ITransactionRunner` (EF adapter) drives it at commit time.
+  The queue is keyed by event instance reference
+  (`ReferenceEqualityComparer`): a snapshot adds only events not already
+  queued, and each successfully dispatched event is removed from its
+  aggregate and from the queue — repeated in-transaction saves therefore
+  never queue the same event twice.
   Exact pipeline:
   - Events are **snapshotted before `SaveChanges`** (aggregates removed by
     the save are detached afterwards, so scanning the tracker after the
@@ -383,9 +394,14 @@ Proposed single mechanism:
     event is removed from its aggregate and from the queue.
   - A joined runner (rule (a) in §2.2) **never dispatches**; only the
     outermost commit does.
-  - On handler failure the remaining events stay in the scoped queue;
-    `DispatchPendingEventsAsync` drains the queue and also rescans tracked
-    aggregates (retry/manual path; no-op while a transaction is active).
+  - On handler failure the remaining events stay in the scoped queue.
+    `DispatchPendingEventsAsync` **drains only the queue** — it does not
+    rescan the change tracker (that would dispatch events of unsaved
+    aggregates). Events of an aggregate whose save failed stay on that
+    aggregate and enter the queue on the next successful save. It throws
+    `DomainEventDispatchException` on handler failure (`Committed` is always
+    true because the queue is filled only after a successful save or
+    commit), and it is a no-op while a transaction is active.
   - Events raised by handlers during a dispatch pass are **not** dispatched
     in the same pass; they stay pending for the next save or
     `DispatchPendingEventsAsync` call.
@@ -423,8 +439,9 @@ Proposed single mechanism:
 - **Documentation duties** (XML docs on the new interfaces + README decision
   guide, Phase 2): handlers dispatched after commit run in a fresh DI scope
   with their own `DbContext` and transaction (they must not reuse the
-  committing scope's context); aggregates must be loaded inside the runner
-  delegate; retry may re-run the whole delegate, so work must be repeatable.
+  committing scope's context — the dispatcher always resolves handlers from
+  a fresh scope); aggregates must be loaded inside the runner delegate;
+  retry may re-run the whole delegate, so work must be repeatable.
 - `PipelineExtensions.BeforeSaveChanges` and fluent `DispatchEvent*` get
   `[Obsolete]` attributes in Phase 3 (legacy timing kept, warning text says
   so) and are removed in 2.0. Migration: delete the fluent chain / pipeline
@@ -542,7 +559,9 @@ protected override void ConfigureConventions(ModelConfigurationBuilder configura
 ```
 
 - `AddDddBase()` (core): singleton `IDomainEventDispatcher`, scoped handler
-  registrations from scanned assemblies, `TimeProvider.System` if absent.
+  registrations from scanned assemblies, `TimeProvider.System` if absent
+  (`TryAddSingleton`): register a custom `TimeProvider` **before**
+  `AddDddBase`, or it will not win.
   With no `ScanAssemblies` call it registers only the dispatcher (manual
   handler registration stays possible).
 - `AddDddEntityFramework<TContext>()` (EF adapter): the
