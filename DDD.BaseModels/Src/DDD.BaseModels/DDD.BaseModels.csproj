@@ -4,7 +4,8 @@
 		<TargetFrameworks>net8.0;net10.0</TargetFrameworks>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<Title>DDD models </Title>
-		<Version>1.9.0</Version>
+		<Version>1.10.0</Version>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<RepositoryUrl>https://github.com/AmirHosseinBaderan/ddd-base-models</RepositoryUrl>
 		<PackageProjectUrl>https://github.com/AmirHosseinBaderan/ddd-base-models</PackageProjectUrl>
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -14,6 +15,10 @@
 	  <PackageReference Include="Microsoft.EntityFrameworkCore" />
 	  <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
 	  <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <None Include="../../../README.md" Pack="true" PackagePath="README.md" Link="README.md" />
 	</ItemGroup>
 
 	<ItemGroup>

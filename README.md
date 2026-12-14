@@ -4,7 +4,7 @@ A small, opinionated Domain-Driven Design toolkit for .NET 8 built on top of Ent
 It provides base model types, a domain-event dispatcher, a classic and a **fluent** CUD (Create/Update/Delete)
 service, the Specification pattern, pagination helpers, and a dynamic DTO builder.
 
-> Package: `DDD.BaseModels` (v1.9.0) · Target framework: `net8.0` · Depends on `Microsoft.EntityFrameworkCore` 8.0.19 and `Microsoft.EntityFrameworkCore.Relational` 8.0.19.
+> Package: `DDD.BaseModels` (v1.10.0) · Target frameworks: `net8.0`, `net10.0` · Depends on `Microsoft.EntityFrameworkCore` 8.0.19 and `Microsoft.EntityFrameworkCore.Relational` 8.0.19.
 
 ---
 

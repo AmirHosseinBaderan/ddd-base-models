@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-14
+
 ### Added
 
 - Build infrastructure: `Directory.Build.props` (Nullable, ImplicitUsings,
