@@ -55,14 +55,28 @@ internal sealed class FluentCud<TContext, TEntity>(
         await cud.DisposeAsync();
     }
 
+    public bool IsInTransaction => cud.IsInTransaction;
+
     public Task<bool> BeginTransactionAsync(CancellationToken cancellationToken = default)
         => cud.BeginTransactionAsync(cancellationToken);
+
+    public Task<bool> BeginTransactionAsync(CudTransactionOptions? options,
+        CancellationToken cancellationToken = default)
+        => cud.BeginTransactionAsync(options, cancellationToken);
 
     public Task<bool> CommitAsync(CancellationToken cancellationToken = default)
         => cud.CommitAsync(cancellationToken);
 
     public Task RollbackAsync(CancellationToken cancellationToken = default)
         => cud.RollbackAsync(cancellationToken);
+
+    public Task<bool> ExecuteInTransactionAsync(Func<Task<bool>> work, CudTransactionOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => cud.ExecuteInTransactionAsync(work, options, cancellationToken);
+
+    public Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> work,
+        CudTransactionOptions? options = null, CancellationToken cancellationToken = default)
+        => cud.ExecuteInTransactionAsync(work, options, cancellationToken);
 }
 
 internal sealed class FluentCudOperation<TContext, TEntity>(

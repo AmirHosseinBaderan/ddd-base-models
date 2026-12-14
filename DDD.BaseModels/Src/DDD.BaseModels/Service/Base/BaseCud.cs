@@ -24,9 +24,17 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
     public Task<bool> DeleteAsync(object id, CancellationToken cancellationToken = default)
         => DeleteAsync(_dbSet, id, cancellationToken);
 
+    public bool IsInTransaction => _transaction is not null;
+
     public async ValueTask DisposeAsync()
     {
         GC.SuppressFinalize(this);
+        if (_transaction is not null)
+        {
+            await _transaction.DisposeAsync();
+            _transaction = null;
+        }
+
         await context.DisposeAsync();
     }
 
@@ -36,14 +44,88 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
     public Task<bool> InsertAsync(IEnumerable<TEntity> entities, CancellationToken cancellationToken = default)
         => InsertAsync(_dbSet, entities, cancellationToken);
 
-    public async Task<bool> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    public Task<bool> BeginTransactionAsync(CancellationToken cancellationToken = default)
+        => BeginCoreAsync(null, cancellationToken);
+
+    public Task<bool> BeginTransactionAsync(CudTransactionOptions? options,
+        CancellationToken cancellationToken = default)
+        => BeginCoreAsync(options, cancellationToken);
+
+    private async Task<bool> BeginCoreAsync(CudTransactionOptions? options,
+        CancellationToken cancellationToken)
     {
         if (_transaction is not null)
             return true;
 
-        _transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        _transaction = options?.IsolationLevel is { } isolationLevel
+            ? await context.Database.BeginTransactionAsync(isolationLevel, cancellationToken)
+            : await context.Database.BeginTransactionAsync(cancellationToken);
         _autoSave = false;
         return true;
+    }
+
+    public async Task<bool> ExecuteInTransactionAsync(Func<Task<bool>> work,
+        CudTransactionOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        // Join an ambient transaction: the outer caller owns commit/rollback.
+        if (_transaction is not null)
+            return await work();
+
+        await BeginCoreAsync(options, cancellationToken);
+        try
+        {
+            if (!await work())
+            {
+                await RollbackAsync(CancellationToken.None);
+                return false;
+            }
+
+            return await CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await TryRollbackAsync();
+            throw;
+        }
+    }
+
+    public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> work,
+        CudTransactionOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        // Join an ambient transaction: the outer caller owns commit/rollback.
+        if (_transaction is not null)
+            return await work();
+
+        await BeginCoreAsync(options, cancellationToken);
+        try
+        {
+            var result = await work();
+            if (!await CommitAsync(cancellationToken))
+                throw new InvalidOperationException(
+                    "The transaction could not be committed; all changes were rolled back.");
+            return result;
+        }
+        catch
+        {
+            await TryRollbackAsync();
+            throw;
+        }
+    }
+
+    private async Task TryRollbackAsync()
+    {
+        try
+        {
+            await RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Rollback after a failed transactional operation also failed");
+        }
     }
 
     public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
@@ -94,6 +176,8 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             _transaction = null;
         }
 
+        // Detach tracked entities so rolled-back changes are not flushed by a later save.
+        context.ChangeTracker.Clear();
         _autoSave = true;
     }
 

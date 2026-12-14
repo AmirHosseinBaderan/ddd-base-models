@@ -39,14 +39,39 @@ public interface IFluentCud<TContext, TEntity> : IAsyncDisposable
     IFluentCudOperation<TContext, TEntity> DeleteAsync(Expression<Func<TEntity, bool>> where,
         CancellationToken cancellationToken = default);
 
+    /// <summary>True while a transaction started through this service is active
+    /// (operations are deferred until <see cref="CommitAsync"/>).</summary>
+    bool IsInTransaction { get; }
+
     /// <summary>Starts a transaction so subsequent operations are deferred until <see cref="CommitAsync"/>.</summary>
     Task<bool> BeginTransactionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Starts a transaction with the given <paramref name="options"/>. If a transaction is
+    /// already active the call is a no-op and the existing transaction is joined.</summary>
+    Task<bool> BeginTransactionAsync(CudTransactionOptions? options, CancellationToken cancellationToken = default);
 
     /// <summary>Commits all pending changes as a single transactional unit.</summary>
     Task<bool> CommitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Rolls back the active transaction and discards pending changes.</summary>
     Task RollbackAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> inside a transaction (see
+    /// <see cref="IBaseCud{TContext,TEntity}.ExecuteInTransactionAsync(Func{Task{bool}}, CudTransactionOptions, CancellationToken)"/>):
+    /// commits when the work returns <c>true</c>, rolls back when it returns <c>false</c> or throws.
+    /// Note that fluent event dispatches fire as each operation runs, before the commit.
+    /// </summary>
+    Task<bool> ExecuteInTransactionAsync(Func<Task<bool>> work, CudTransactionOptions? options = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> inside a transaction and returns its result (see
+    /// <see cref="IBaseCud{TContext,TEntity}.ExecuteInTransactionAsync{TResult}(Func{Task{TResult}}, CudTransactionOptions, CancellationToken)"/>).
+    /// Note that fluent event dispatches fire as each operation runs, before the commit.
+    /// </summary>
+    Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> work, CudTransactionOptions? options = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
