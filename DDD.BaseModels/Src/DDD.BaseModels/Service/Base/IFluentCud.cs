@@ -31,6 +31,9 @@ public interface IFluentCud<TContext, TEntity> : IAsyncDisposable
 
     IFluentCudOperation<TContext, TEntity> DeleteAsync(object id, CancellationToken cancellationToken = default);
 
+    /// <summary>Deletes the entity with the given typed <see cref="EntityId"/>.</summary>
+    IFluentCudOperation<TContext, TEntity> DeleteAsync(EntityId id, CancellationToken cancellationToken = default);
+
     IFluentCudOperation<TContext, TEntity> DeleteAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     IFluentCudOperation<TContext, TEntity> DeleteAsync(IEnumerable<TEntity> entities,

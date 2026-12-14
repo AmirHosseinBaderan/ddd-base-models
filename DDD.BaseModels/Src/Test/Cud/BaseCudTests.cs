@@ -562,6 +562,76 @@ public class BaseCudTests
         Assert.Equal(0, await db.Context.Samples.CountAsync());
     }
 
+    // Regression (Phase 0 bug 5 + typed-key overloads): callback overloads
+    // accept a CancellationToken, and id-based APIs accept a typed EntityId.
+    [Fact]
+    public async Task InsertAsync_Functional_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.InsertAsync(
+                existExpression: s => s.Name == "dup",
+                exist: () => "exists",
+                create: () => new Sample { Name = "dup" },
+                final: created => "inserted",
+                cancellationToken: CancelledToken()));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Functional_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.UpdateAsync(
+                id: EntityId.CreateUniqueId(),
+                notFound: () => "notfound",
+                final: (Sample? updated) => "updated",
+                update: e => e,
+                cancellationToken: CancelledToken()));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ByEntityId_RemovesEntity()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+        var entity = new Sample { Name = "a", Value = 1 };
+        await cud.InsertAsync(entity);
+
+        EntityId id = entity.Id;
+        var ok = await cud.DeleteAsync(id);
+
+        Assert.True(ok);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Functional_ByEntityId_UpdatesWhenFound()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+        var entity = new Sample { Name = "u", Value = 1 };
+        await cud.InsertAsync(entity);
+
+        EntityId id = entity.Id;
+        var result = await cud.UpdateAsync(
+            id: id,
+            notFound: () => "notfound",
+            final: updated => updated is null ? "update-failed" : "updated",
+            update: e =>
+            {
+                e.Value = 42;
+                return e;
+            });
+
+        Assert.Equal("updated", result);
+        Assert.Equal(42, (await db.Context.Samples.FindAsync(id))!.Value);
+    }
+
     [Fact]
     public async Task InsertAsync_CancelledToken_ThrowsOperationCanceled()
     {

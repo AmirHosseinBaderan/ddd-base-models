@@ -24,6 +24,9 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
     public Task<bool> DeleteAsync(object id, CancellationToken cancellationToken = default)
         => DeleteAsync(_dbSet, id, cancellationToken);
 
+    public Task<bool> DeleteAsync(EntityId id, CancellationToken cancellationToken = default)
+        => DeleteAsync(_dbSet, (object)id, cancellationToken);
+
     public bool IsInTransaction => _transaction is not null;
 
     public async ValueTask DisposeAsync()
@@ -358,7 +361,7 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
 
     async Task<bool> DeleteAsync<TEntity1>(DbSet<TEntity1> set, object id,
         CancellationToken cancellationToken = default) where TEntity1 : BaseEntity
-        => await DeleteAsync(set, await set.FindAsync(id), cancellationToken);
+        => await DeleteAsync(set, await set.FindAsync(new object?[] { id }, cancellationToken), cancellationToken);
 
     async Task<bool> DeleteAsync<TEntity1>(DbSet<TEntity1> set, TEntity1? entity,
         CancellationToken cancellationToken = default) where TEntity1 : BaseEntity
@@ -404,55 +407,66 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         => await DeleteAsync(set, await set.Where(where).ToListAsync(cancellationToken), cancellationToken);
 
     public async Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity, bool>> existExpression,
-        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, TResult> final)
+        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, TResult> final,
+        CancellationToken cancellationToken = default)
     {
-        TEntity? entity = await _dbSet.FirstOrDefaultAsync(existExpression);
+        TEntity? entity = await _dbSet.FirstOrDefaultAsync(existExpression, cancellationToken);
         if (entity is not null)
             return exist();
 
         TEntity newEntity = create();
-        return await InsertAsync(newEntity)
+        return await InsertAsync(newEntity, cancellationToken)
             ? final(newEntity)
             : final(null);
     }
 
     public async Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity, bool>> existExpression,
-        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, Task<TResult>> final)
+        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, Task<TResult>> final,
+        CancellationToken cancellationToken = default)
     {
-        TEntity? entity = await _dbSet.FirstOrDefaultAsync(existExpression);
+        TEntity? entity = await _dbSet.FirstOrDefaultAsync(existExpression, cancellationToken);
         if (entity is not null)
             return exist();
 
         TEntity newEntity = create();
-        return await InsertAsync(newEntity)
+        return await InsertAsync(newEntity, cancellationToken)
             ? await final(newEntity)
             : await final(null);
     }
 
     public async Task<TResult> UpdateAsync<TResult>(object id, Func<TResult> notFound,
         Func<TEntity?, Task<TResult>> final,
-        Func<TEntity, TEntity> update)
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default)
     {
-        TEntity? entity = await _dbSet.FindAsync(id);
+        TEntity? entity = await _dbSet.FindAsync(new object?[] { id }, cancellationToken);
         if (entity is null)
             return notFound();
 
         TEntity updateEntity = update(entity);
-        return await final(await UpdateAsync(updateEntity)
+        return await final(await UpdateAsync(updateEntity, cancellationToken)
             ? updateEntity
             : null);
     }
 
     public async Task<TResult> UpdateAsync<TResult>(object id, Func<TResult> notFound, Func<TEntity?, TResult> final,
-        Func<TEntity, TEntity> update)
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default)
     {
-        TEntity? entity = await _dbSet.FindAsync(id);
+        TEntity? entity = await _dbSet.FindAsync(new object?[] { id }, cancellationToken);
         if (entity is null)
             return notFound();
 
         TEntity updateEntity = update(entity);
-        return final(await UpdateAsync(updateEntity)
+        return final(await UpdateAsync(updateEntity, cancellationToken)
             ? updateEntity
             : null);
     }
+
+    public Task<TResult> UpdateAsync<TResult>(EntityId id, Func<TResult> notFound,
+        Func<TEntity?, Task<TResult>> final,
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default)
+        => UpdateAsync<TResult>((object)id, notFound, final, update, cancellationToken);
+
+    public Task<TResult> UpdateAsync<TResult>(EntityId id, Func<TResult> notFound, Func<TEntity?, TResult> final,
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default)
+        => UpdateAsync<TResult>((object)id, notFound, final, update, cancellationToken);
 }

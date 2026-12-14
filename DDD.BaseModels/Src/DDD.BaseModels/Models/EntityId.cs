@@ -2,7 +2,7 @@
 
 public class EntityId : ValueObject<EntityId>
 {
-    public Guid Value { get; set; }
+    public Guid Value { get; init; }
 
     public override IEnumerable<object> GetEqualityComponents()
     {

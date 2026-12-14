@@ -19,8 +19,27 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - SourceLink (`Microsoft.SourceLink.GitHub`, build-time only) so published
   packages carry repository source mapping.
 
+### Added
+
+- Typed-key overloads so callers no longer need `object id`:
+  `IBaseCud.DeleteAsync(EntityId, …)`,
+  `IBaseCud.UpdateAsync<TResult>(EntityId, …)` (both final variants), and
+  `IFluentCud.DeleteAsync(EntityId, …)`. Existing `object` overloads are
+  unchanged.
+- Optional `CancellationToken` parameters at the end of the four
+  callback-style overloads (`InsertAsync<TResult>` x2, `UpdateAsync<TResult>`
+  x2 on `IBaseCud`). Source-compatible; the token is forwarded to the
+  existence/lookup query and to the inner insert/update.
+
 ### Changed
 
+- **BREAKING (source/binary): `EntityId.Value` is now init-only**
+  (`{ get; init; }` instead of `{ get; set; }`). Mutating a persisted id's
+  `Value` after creation no longer compiles. Construct ids with
+  `EntityId.Create(Guid)`, `EntityId.CreateUniqueId()`, the implicit
+  `Guid → EntityId` conversion, or an object initializer
+  (`new EntityId { Value = … }`), all of which keep working. Implicit/explicit
+  `Guid` conversions are unchanged.
 - `CommitAsync` failure handling no longer masks the original error:
   rollback now runs with `CancellationToken.None` through the protected
   `TryRollbackAsync` helper in both the cancellation and failure paths,

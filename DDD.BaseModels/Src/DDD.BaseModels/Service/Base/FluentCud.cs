@@ -34,6 +34,10 @@ internal sealed class FluentCud<TContext, TEntity>(
         => new FluentCudOperation<TContext, TEntity>(() => cud.DeleteAsync(id, cancellationToken), dispatcher,
             cancellationToken);
 
+    public IFluentCudOperation<TContext, TEntity> DeleteAsync(EntityId id, CancellationToken cancellationToken = default)
+        => new FluentCudOperation<TContext, TEntity>(() => cud.DeleteAsync(id, cancellationToken), dispatcher,
+            cancellationToken);
+
     public IFluentCudOperation<TContext, TEntity> DeleteAsync(TEntity entity,
         CancellationToken cancellationToken = default)
         => new FluentCudOperation<TContext, TEntity>(() => cud.DeleteAsync(entity, cancellationToken), dispatcher,

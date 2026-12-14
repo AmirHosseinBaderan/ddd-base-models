@@ -254,4 +254,22 @@ public class FluentCudTests
         Assert.Equal(0, await fixture.Context.Samples.CountAsync());
     }
 
+    // Typed-key overload (Phase 0): fluent delete by EntityId.
+    [Fact]
+    public async Task DeleteAsync_ByEntityId_RemovesAndDispatches()
+    {
+        SampleEventHandler.Reset();
+        await using var fixture = new FluentFixture();
+        var entity = new Sample { Name = "a", Value = 1 };
+        await fixture.Fluent.AddAsync(entity);
+        EntityId id = entity.Id;
+
+        var ok = await fixture.Fluent.DeleteAsync(id)
+            .DispatchEvent(() => new SampleEvent());
+
+        Assert.True(ok);
+        Assert.Equal(0, await fixture.Context.Samples.CountAsync());
+        Assert.Equal(1, SampleEventHandler.CallCount);
+    }
+
 }

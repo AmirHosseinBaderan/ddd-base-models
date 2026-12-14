@@ -12,6 +12,9 @@ public interface IBaseCud<TContext, TEntity> : IAsyncDisposable where TEntity : 
 
     Task<bool> DeleteAsync(object id, CancellationToken cancellationToken = default);
 
+    /// <summary>Deletes the entity with the given typed <see cref="EntityId"/>.</summary>
+    Task<bool> DeleteAsync(EntityId id, CancellationToken cancellationToken = default);
+
     Task<bool> DeleteAsync(TEntity entity, CancellationToken cancellationToken = default);
 
     Task<bool> DeleteAsync(IEnumerable<TEntity> entities, CancellationToken cancellationToken = default);
@@ -56,14 +59,24 @@ public interface IBaseCud<TContext, TEntity> : IAsyncDisposable where TEntity : 
         CancellationToken cancellationToken = default);
 
     Task<TResult> UpdateAsync<TResult>(object id, Func<TResult> notFound, Func<TEntity?, Task<TResult>> final,
-        Func<TEntity, TEntity> update);
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default);
 
     Task<TResult> UpdateAsync<TResult>(object id, Func<TResult> notFound, Func<TEntity?, TResult> final,
-        Func<TEntity, TEntity> update);
-    
-    Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity, bool>> existExpression,
-        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, TResult> final);
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default);
+
+    /// <summary>Typed-key variant of the object-id UpdateAsync overload (async final).</summary>
+    Task<TResult> UpdateAsync<TResult>(EntityId id, Func<TResult> notFound, Func<TEntity?, Task<TResult>> final,
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default);
+
+    /// <summary>Typed-key variant of the object-id UpdateAsync overload (sync final).</summary>
+    Task<TResult> UpdateAsync<TResult>(EntityId id, Func<TResult> notFound, Func<TEntity?, TResult> final,
+        Func<TEntity, TEntity> update, CancellationToken cancellationToken = default);
 
     Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity, bool>> existExpression,
-        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, Task<TResult>> final);
+        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, TResult> final,
+        CancellationToken cancellationToken = default);
+
+    Task<TResult> InsertAsync<TResult>(Expression<Func<TEntity, bool>> existExpression,
+        Func<TResult> exist, Func<TEntity> create, Func<TEntity?, Task<TResult>> final,
+        CancellationToken cancellationToken = default);
 }

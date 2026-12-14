@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DDD.BaseModels;
 using Test.Infrastructure;
 using Xunit;
@@ -57,6 +58,25 @@ public class EntityIdTests
         Assert.True(a == b);
         Assert.NotEqual(a, c);
         Assert.False(a == c);
+    }
+
+    [Fact]
+    public void Value_IsInitOnly()
+    {
+        // Init-only setters carry a IsExternalInit required modifier; a
+        // plain setter does not. Mutation after creation must not compile.
+        var property = typeof(EntityId).GetProperty(nameof(EntityId.Value));
+        Assert.NotNull(property);
+        Assert.Contains(typeof(IsExternalInit),
+            property!.SetMethod!.ReturnParameter.GetRequiredCustomModifiers());
+    }
+
+    [Fact]
+    public void Value_ObjectInitializer_SetsValue()
+    {
+        var guid = Guid.NewGuid();
+        var id = new EntityId { Value = guid };
+        Assert.Equal(guid, id.Value);
     }
 
     [Fact]
