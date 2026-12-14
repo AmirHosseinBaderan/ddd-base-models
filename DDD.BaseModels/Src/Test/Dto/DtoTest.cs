@@ -23,7 +23,7 @@ public class DtoTest(ITestOutputHelper outputHelper)
         var dto = domain
             .ToDtoBuilder()
             .Ignore(x => x.Events)
-            .IgnoreWhere(x => x.UpdatedOn, x => x.UpdatedOn == null)
+            .IgnoreWhere(x => (object)x.UpdatedOn!, x => x.UpdatedOn == null)
             .Add("TestAdd", x => "value test")
             .Build();
 
@@ -55,7 +55,7 @@ public class DtoTest(ITestOutputHelper outputHelper)
         var dtoType = domain
             .ToDtoBuilder()
             .Ignore(x => x.Events)
-            .IgnoreWhere(x => x.UpdatedOn, x => x.UpdatedOn == null)
+            .IgnoreWhere(x => (object)x.UpdatedOn!, x => x.UpdatedOn == null)
             .Add("TestAdd", x => "value test")
             .BuildType("DomainDto");
 
@@ -136,7 +136,7 @@ class DomainProfile : DtoProfile<Domain>
     {
         builder
             .Ignore(x => x.Events)
-            .IgnoreWhere(x => x.UpdatedOn, x => x.UpdatedOn == null)
+            .IgnoreWhere(x => (object)x.UpdatedOn!, x => x.UpdatedOn == null)
             .Add("TestAdd", x => "value test");
     }
 }
