@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to `DDD.BaseModels` are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Build infrastructure: `Directory.Build.props` (Nullable, ImplicitUsings,
+  deterministic build, library-only warnings-as-errors, XML doc generation,
+  minimal .NET analyzers), Central Package Management
+  (`Directory.Packages.props`), repo `nuget.config` pinned to nuget.org,
+  `global.json` SDK pin (10.0.404), `.editorconfig`, and a GitHub Actions
+  CI workflow (restore/build/test).
+- Library now multi-targets `net8.0` and `net10.0` (test project stays
+  `net8.0`).
+- SourceLink (`Microsoft.SourceLink.GitHub`, build-time only) so published
+  packages carry repository source mapping.
+
+### Changed
+
+- The two READMEs (repo root and `DDD.BaseModels/`) are merged into the
+  repo-root `README.md`; the nested copy is removed and its correct
+  `DispatchEvent(condition, whenTrue, whenFalse)` example is kept.
+
+### Notes
+
+- `CS1591` (missing XML documentation) warnings are expected during the
+  Phase 0 safety net: doc generation is on, but the full XML doc pass on
+  the existing public API lands with the Stage 2 refactor. They are
+  warnings, not errors, via `WarningsNotAsErrors` in
+  `Directory.Build.props` — they are not suppressed.
+- `NU1902` for the build-time-only `Microsoft.Build.Tasks.Git` SourceLink
+  task is likewise a warning, not an error; revisit when a patched task
+  ships.
