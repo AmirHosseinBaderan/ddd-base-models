@@ -1,0 +1,34 @@
+<Project>
+
+  <!--
+    Shared build settings for every project under the solution folder.
+    Scoped deliberately:
+    - TreatWarningsAsErrors applies to the library project only (the test
+      project keeps warnings visible without failing the build).
+    - CS1591 (missing XML doc) is listed in WarningsNotAsErrors, not NoWarn:
+      the warnings stay visible until the Stage 2 documentation pass adds
+      XML docs to every public member. NU1900 is environmental (unreachable
+      private NuGet source in user config) and is excluded the same way.
+  -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <TreatWarningsAsErrors Condition="'$(MSBuildProjectName)' == 'DDD.BaseModels'">true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>NU1900;CS1591</WarningsNotAsErrors>
+
+    <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' == 'DDD.BaseModels'">true</GenerateDocumentationFile>
+
+    <!--
+      Scoped to minimal on purpose: the recommended set flags the frozen
+      1.x public API by name (CA1711/CA1715/CA1716) and LoggerMessage-style
+      logging (CA1848) across BaseCud. Those are Stage 2 decisions; until
+      then the minimal set keeps analyzers on without breaking the build.
+    -->
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>8.0-minimal</AnalysisLevel>
+  </PropertyGroup>
+
+</Project>
