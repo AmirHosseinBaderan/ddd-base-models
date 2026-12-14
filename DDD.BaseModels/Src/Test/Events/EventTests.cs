@@ -98,6 +98,51 @@ public class DomainEventTests
         Assert.Throws<ArgumentNullException>(() =>
             new DomainEventDispatchException(new List<IDomainEvent>(), null!));
     }
+
+    // Phase 2.1: the typed dispatcher must reach non-public handler types
+    // (the old dynamic dispatch threw RuntimeBinderException for them).
+    [Fact]
+    public async Task Dispatch_NonPublicHandler_Works()
+    {
+        NonPublicSampleEventHandler.CallCount = 0;
+        var services = new ServiceCollection();
+        services.AddSingleton<IDomainEventDispatcher, DomainEventDispatcher>();
+        services.AddScoped<IDomainEventHandler<SampleEvent>, NonPublicSampleEventHandler>();
+        await using var provider = services.BuildServiceProvider();
+        var dispatcher = provider.GetRequiredService<IDomainEventDispatcher>();
+
+        await dispatcher.DispatchAsync(new List<IDomainEvent> { new SampleEvent() }, CancellationToken.None);
+
+        Assert.Equal(1, NonPublicSampleEventHandler.CallCount);
+    }
+
+    [Fact]
+    public async Task Dispatch_NoHandlers_IsNoOp()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IDomainEventDispatcher, DomainEventDispatcher>();
+        await using var provider = services.BuildServiceProvider();
+        var dispatcher = provider.GetRequiredService<IDomainEventDispatcher>();
+
+        await dispatcher.DispatchAsync(new List<IDomainEvent> { new SampleEvent() }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Dispatch_MultipleHandlers_RunInRegistrationOrderPerEvent()
+    {
+        RecordingOrder.Reset();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDomainEventDispatcher, DomainEventDispatcher>();
+        services.AddScoped<IDomainEventHandler<SampleEvent>, FirstRecordingHandler>();
+        services.AddScoped<IDomainEventHandler<SampleEvent>, SecondRecordingHandler>();
+        await using var provider = services.BuildServiceProvider();
+        var dispatcher = provider.GetRequiredService<IDomainEventDispatcher>();
+
+        await dispatcher.DispatchAsync(
+            new List<IDomainEvent> { new SampleEvent(), new SampleEvent() }, CancellationToken.None);
+
+        Assert.Equal(new[] { "first", "second", "first", "second" }, RecordingOrder.Entries);
+    }
 }
 
 /// <summary>Handler that always fails, to prove events survive a throwing dispatch.
@@ -106,4 +151,41 @@ public sealed class ThrowingSampleEventHandler : IDomainEventHandler<SampleEvent
 {
     public Task HandleAsync(SampleEvent domainEvent, CancellationToken ct = default)
         => Task.FromException(new InvalidOperationException("handler boom"));
+}
+
+/// <summary>Non-public (internal) handler: dynamic dispatch could not call it.</summary>
+sealed class NonPublicSampleEventHandler : IDomainEventHandler<SampleEvent>
+{
+    public static int CallCount;
+
+    public Task HandleAsync(SampleEvent domainEvent, CancellationToken ct = default)
+    {
+        CallCount++;
+        return Task.CompletedTask;
+    }
+}
+
+static class RecordingOrder
+{
+    public static readonly List<string> Entries = [];
+
+    public static void Reset() => Entries.Clear();
+}
+
+sealed class FirstRecordingHandler : IDomainEventHandler<SampleEvent>
+{
+    public Task HandleAsync(SampleEvent domainEvent, CancellationToken ct = default)
+    {
+        RecordingOrder.Entries.Add("first");
+        return Task.CompletedTask;
+    }
+}
+
+sealed class SecondRecordingHandler : IDomainEventHandler<SampleEvent>
+{
+    public Task HandleAsync(SampleEvent domainEvent, CancellationToken ct = default)
+    {
+        RecordingOrder.Entries.Add("second");
+        return Task.CompletedTask;
+    }
 }
