@@ -1,3 +1,4 @@
+using System.Data;
 using DDD.BaseModels;
 using DDD.BaseModels.Service;
 using Microsoft.EntityFrameworkCore;
@@ -127,5 +128,101 @@ public class FluentCudTests
         await fixture.Fluent.RollbackAsync();
 
         Assert.Equal(0, await fixture.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task IsInTransaction_ReflectsUnderlyingCudState()
+    {
+        await using var fixture = new FluentFixture();
+
+        Assert.False(fixture.Fluent.IsInTransaction);
+
+        await fixture.Fluent.BeginTransactionAsync();
+        Assert.True(fixture.Fluent.IsInTransaction);
+
+        await fixture.Fluent.CommitAsync();
+        Assert.False(fixture.Fluent.IsInTransaction);
+    }
+
+    [Fact]
+    public async Task BeginTransactionAsync_WithOptions_BeginsWithIsolationLevel()
+    {
+        await using var fixture = new FluentFixture();
+
+        var began = await fixture.Fluent.BeginTransactionAsync(
+            new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
+        await fixture.Fluent.AddAsync(new Sample { Name = "a", Value = 1 });
+        var committed = await fixture.Fluent.CommitAsync();
+
+        Assert.True(began);
+        Assert.True(committed);
+        Assert.Equal(1, await fixture.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_CommitsAddsAndDispatchesEvents()
+    {
+        SampleEventHandler.Reset();
+        await using var fixture = new FluentFixture();
+
+        var ok = await fixture.Fluent.ExecuteInTransactionAsync(async () =>
+        {
+            await fixture.Fluent.AddAsync(new Sample { Name = "a", Value = 1 })
+                .DispatchEvent(() => new SampleEvent());
+            await fixture.Fluent.AddAsync(new Sample { Name = "b", Value = 2 });
+            return true;
+        });
+
+        Assert.True(ok);
+        Assert.False(fixture.Fluent.IsInTransaction);
+        Assert.Equal(2, await fixture.Context.Samples.CountAsync());
+        Assert.Equal(1, SampleEventHandler.CallCount);
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WorkFalse_RollsBackAdds()
+    {
+        SampleEventHandler.Reset();
+        await using var fixture = new FluentFixture();
+
+        var ok = await fixture.Fluent.ExecuteInTransactionAsync(async () =>
+        {
+            await fixture.Fluent.AddAsync(new Sample { Name = "a", Value = 1 });
+            return false;
+        });
+
+        Assert.False(ok);
+        Assert.False(fixture.Fluent.IsInTransaction);
+        Assert.Equal(0, await fixture.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WorkThrows_RollsBackAddsAndRethrows()
+    {
+        await using var fixture = new FluentFixture();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Fluent.ExecuteInTransactionAsync(async () =>
+        {
+            await fixture.Fluent.AddAsync(new Sample { Name = "a", Value = 1 });
+            throw new InvalidOperationException("boom");
+        }));
+
+        Assert.False(fixture.Fluent.IsInTransaction);
+        Assert.Equal(0, await fixture.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_Generic_ReturnsResultAndCommits()
+    {
+        await using var fixture = new FluentFixture();
+
+        var result = await fixture.Fluent.ExecuteInTransactionAsync(async () =>
+        {
+            await fixture.Fluent.AddAsync(new Sample { Name = "a", Value = 1 });
+            return "done";
+        });
+
+        Assert.Equal("done", result);
+        Assert.Equal(1, await fixture.Context.Samples.CountAsync());
     }
 }

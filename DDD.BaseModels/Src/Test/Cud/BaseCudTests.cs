@@ -1,3 +1,4 @@
+using System.Data;
 using DDD.BaseModels;
 using DDD.BaseModels.Service;
 using Microsoft.EntityFrameworkCore;
@@ -197,5 +198,241 @@ public class BaseCudTests
         await cud.RollbackAsync();
 
         Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task IsInTransaction_TracksTransactionLifecycle()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        Assert.False(cud.IsInTransaction);
+
+        await cud.BeginTransactionAsync();
+        Assert.True(cud.IsInTransaction);
+
+        await cud.CommitAsync();
+        Assert.False(cud.IsInTransaction);
+
+        await cud.BeginTransactionAsync();
+        Assert.True(cud.IsInTransaction);
+
+        await cud.RollbackAsync();
+        Assert.False(cud.IsInTransaction);
+    }
+
+    [Fact]
+    public async Task BeginTransactionAsync_WithOptions_BeginsWithIsolationLevel()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var began = await cud.BeginTransactionAsync(
+            new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+        var committed = await cud.CommitAsync();
+
+        Assert.True(began);
+        Assert.True(committed);
+        Assert.Equal(1, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task BeginTransactionAsync_AlreadyInTransaction_JoinsExistingTransaction()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        // Second begin (even with options) must not start a nested transaction or throw.
+        await cud.BeginTransactionAsync(
+            new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+        var committed = await cud.CommitAsync();
+
+        Assert.True(committed);
+        Assert.Equal(1, await db.Context.Samples.CountAsync());
+        Assert.False(cud.IsInTransaction);
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WorkTrue_CommitsAllChanges()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var ok = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            await cud.InsertAsync(new[] { new Sample { Name = "b", Value = 2 } });
+
+            // Changes are deferred inside the transaction: nothing is persisted yet.
+            Assert.Equal(0, await db.Context.Samples.CountAsync());
+            Assert.True(cud.IsInTransaction);
+            return true;
+        });
+
+        Assert.True(ok);
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(2, await db.Context.Samples.CountAsync());
+
+        // Auto-save is restored after the transaction: a plain insert persists immediately.
+        await cud.InsertAsync(new Sample { Name = "c", Value = 3 });
+        Assert.Equal(3, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WorkFalse_RollsBackAllChanges()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var ok = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            return false;
+        });
+
+        Assert.False(ok);
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WorkThrows_RollsBackAndRethrows()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            throw new InvalidOperationException("boom");
+        }));
+
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_Generic_ReturnsResultAndCommits()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var result = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            await cud.InsertAsync(new Sample { Name = "b", Value = 2 });
+            return "done";
+        });
+
+        Assert.Equal("done", result);
+        Assert.Equal(2, await db.Context.Samples.CountAsync());
+        Assert.False(cud.IsInTransaction);
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_Generic_WorkThrows_RollsBackAndRethrows()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cud.ExecuteInTransactionAsync<string>(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            throw new InvalidOperationException("boom");
+        }));
+
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_WithOptions_UsesIsolationLevel()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var ok = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+            return true;
+        }, new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
+
+        Assert.True(ok);
+        Assert.Equal(1, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_Nested_JoinsAmbientTransaction()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var ok = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "outer", Value = 1 });
+
+            var innerOk = await cud.ExecuteInTransactionAsync(async () =>
+            {
+                await cud.InsertAsync(new Sample { Name = "inner", Value = 2 });
+                return true;
+            });
+
+            return innerOk;
+        });
+
+        Assert.True(ok);
+        Assert.Equal(2, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_NestedInnerFalse_OuterRollsBackWhenItReturnsFalse()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        var ok = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await cud.InsertAsync(new Sample { Name = "outer", Value = 1 });
+
+            // The inner call joins the ambient transaction: returning false does not
+            // roll back by itself; the outer work decides and returns false here.
+            return await cud.ExecuteInTransactionAsync(async () =>
+            {
+                await cud.InsertAsync(new Sample { Name = "inner", Value = 2 });
+                return false;
+            });
+        });
+
+        Assert.False(ok);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_NullWork_ThrowsArgumentNullException()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => cud.ExecuteInTransactionAsync(null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => cud.ExecuteInTransactionAsync<string>(null!));
+    }
+
+    [Fact]
+    public async Task Rollback_DetachesTrackedChanges_LaterSaveDoesNotResurrectThem()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        await cud.InsertAsync(new Sample { Name = "ghost", Value = 1 });
+        await cud.RollbackAsync();
+
+        await cud.InsertAsync(new Sample { Name = "real", Value = 2 });
+
+        Assert.Equal(1, await db.Context.Samples.CountAsync());
+        Assert.Equal("real", (await db.Context.Samples.SingleAsync()).Name);
     }
 }
