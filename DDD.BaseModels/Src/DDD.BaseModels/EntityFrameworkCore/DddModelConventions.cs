@@ -1,0 +1,130 @@
+using System.Reflection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DDD.BaseModels.EntityFrameworkCore;
+
+/// <summary>EF extension points for DDD model configuration and interceptor
+/// attachment. AddDddEntityFramework registers
+/// services only — interceptors cannot be attached from service registration,
+/// so consumers attach them on their own <c>AddDbContext</c> call:
+/// <c>AddDbContext&lt;T&gt;((sp, o) =&gt; o.UseXxx(...).AddDddInterceptors(sp))</c>.</summary>
+public static class DddEfServiceCollectionExtensions
+{
+    /// <summary>Attaches a <see cref="DddSaveChangesInterceptor"/> built from
+    /// the <see cref="DddEntityFrameworkOptions"/> and <see cref="TimeProvider"/>
+    /// resolvable from <paramref name="services"/>. When every feature flag
+    /// is off this is a no-op (nothing attached). The interceptor is
+    /// stateless/thread-safe because DbContextOptions are cached and shared;
+    /// options and clock must be singletons.</summary>
+    /// <param name="builder">The consumer's DbContext options builder.</param>
+    /// <param name="services">The service provider passed to the consumer's AddDbContext lambda.</param>
+    /// <returns>The builder, for chaining.</returns>
+    public static DbContextOptionsBuilder AddDddInterceptors(
+        this DbContextOptionsBuilder builder, IServiceProvider services)
+    {
+        var options = services.GetService<DddEntityFrameworkOptions>() ?? new DddEntityFrameworkOptions();
+        if (!options.EnableAuditing && !options.EnableSoftDelete && !options.EnableConcurrencyToken)
+            return builder;
+
+        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+        return builder.AddInterceptors(new DddSaveChangesInterceptor(options, clock));
+    }
+
+    /// <summary>Registers the DDD model conventions, normally from the
+    /// consumer's <c>ConfigureConventions</c> override:
+    /// <c>configurationBuilder.ConfigureDddConventions()</c>. Registers the
+    /// <see cref="EntityId"/> ↔ <see cref="Guid"/> value converter with
+    /// <c>ValueGeneratedNever</c>, ignores <see cref="IAggregateRoot.Events"/>,
+    /// and marks <see cref="IHasConcurrencyToken.ConcurrencyToken"/> as a
+    /// concurrency token on implementing entity types.</summary>
+    /// <param name="configurationBuilder">The model configuration builder.</param>
+    /// <returns>The builder, for chaining.</returns>
+    public static ModelConfigurationBuilder ConfigureDddConventions(
+        this ModelConfigurationBuilder configurationBuilder)
+    {
+        // Type-level converter registration must happen here (not only in a
+        // convention): it stops EF from discovering EntityId as an entity type.
+        configurationBuilder.Properties<EntityId>().HaveConversion<EntityIdValueConverter>();
+        configurationBuilder.Conventions.Add(_ => new DddModelConvention());
+        return configurationBuilder;
+    }
+
+    /// <summary>Adds <c>HasQueryFilter(e =&gt; !e.IsDeleted)</c> to every
+    /// <see cref="ISoftDeletable"/> entity type in the model. Call from
+    /// <c>OnModelCreating</c>; pair with <c>EnableSoftDelete</c> so deletes are
+    /// converted instead of executed.</summary>
+    /// <param name="modelBuilder">The model builder.</param>
+    /// <returns>The builder, for chaining.</returns>
+    public static ModelBuilder ApplyDddSoftDeleteFilters(this ModelBuilder modelBuilder)
+    {
+        var apply = typeof(DddEfServiceCollectionExtensions)
+            .GetMethod(nameof(ApplySoftDeleteFilter), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes().ToList())
+        {
+            if (typeof(ISoftDeletable).IsAssignableFrom(entityType.ClrType))
+                apply.MakeGenericMethod(entityType.ClrType).Invoke(null, [modelBuilder]);
+        }
+
+        return modelBuilder;
+    }
+
+    private static void ApplySoftDeleteFilter<TEntity>(ModelBuilder modelBuilder)
+        where TEntity : class, ISoftDeletable
+    {
+        modelBuilder.Entity<TEntity>().HasQueryFilter(e => !e.IsDeleted);
+    }
+
+    /// <summary>Concrete converter EF can instantiate by type for the
+    /// convention (the generic ValueConverter has no parameterless ctor).</summary>
+    private sealed class EntityIdValueConverter : ValueConverter<EntityId, Guid>
+    {
+        public EntityIdValueConverter()
+            : base(id => id.Value, guid => EntityId.Create(guid))
+        {
+        }
+    }
+
+    /// <summary>Property-added convention: EntityId converter + never-generated
+    /// for EntityId properties; concurrency-token marking for
+    /// IHasConcurrencyToken.ConcurrencyToken. Also the model convention that
+    /// ignores IAggregateRoot.Events.</summary>
+    private sealed class DddModelConvention : IPropertyAddedConvention, IModelInitializedConvention
+    {
+        public void ProcessPropertyAdded(
+            IConventionPropertyBuilder propertyBuilder,
+            IConventionContext<IConventionPropertyBuilder> context)
+        {
+            var metadata = propertyBuilder.Metadata;
+
+            if (metadata.ClrType == typeof(EntityId))
+            {
+                propertyBuilder.ValueGenerated(ValueGenerated.Never);
+            }
+
+            if (typeof(IHasConcurrencyToken).IsAssignableFrom(metadata.DeclaringType.ClrType)
+                && metadata.Name == nameof(IHasConcurrencyToken.ConcurrencyToken))
+            {
+                propertyBuilder.IsConcurrencyToken(true);
+            }
+        }
+
+        public void ProcessModelInitialized(
+            IConventionModelBuilder modelBuilder,
+            IConventionContext<IConventionModelBuilder> context)
+        {
+            foreach (var entityType in modelBuilder.Metadata.GetEntityTypes()
+                         .Where(t => typeof(IAggregateRoot).IsAssignableFrom(t.ClrType))
+                         .ToList())
+            {
+                modelBuilder.Entity(entityType.ClrType)
+                    ?.Ignore(nameof(IAggregateRoot.Events));
+            }
+        }
+    }
+}
