@@ -10,15 +10,16 @@ service, the Specification pattern, pagination helpers, and a dynamic DTO builde
 
 ## Table of Contents
 1. [Getting Started (Dependency Injection)](#1-getting-started-dependency-injection)
-2. [Domain Model](#2-domain-model)
-3. [Domain Events](#3-domain-events)
-4. [Classic CUD — `IBaseCud` / `BaseCud`](#4-classic-cud--ibasecud--basecud)
-5. [Fluent CUD — `IFluentCud` / `FluentCud`](#5-fluent-cud--ifluentcud--fluentcud)
-6. [Transactional Operations](#6-transactional-operations)
-7. [Querying — Specifications & Extensions](#7-querying--specifications--extensions)
-8. [Pagination](#8-pagination)
-9. [Dynamic DTO Builder](#9-dynamic-dto-builder)
-10. [Class Reference](#10-class-reference)
+2. [Application Abstractions (recommended)](#2-application-abstractions-recommended)
+3. [Domain Model](#3-domain-model)
+4. [Domain Events](#4-domain-events)
+5. [Classic CUD — `IBaseCud` / `BaseCud`](#5-classic-cud--ibasecud--basecud)
+6. [Fluent CUD — `IFluentCud` / `FluentCud`](#6-fluent-cud--ifluentcud--fluentcud)
+7. [Transactional Operations](#7-transactional-operations)
+8. [Querying — Specifications & Extensions](#8-querying--specifications--extensions)
+9. [Pagination](#9-pagination)
+10. [Dynamic DTO Builder](#10-dynamic-dto-builder)
+11. [Class Reference](#11-class-reference)
 
 ---
 
@@ -44,7 +45,73 @@ to also be registered.
 
 ---
 
-## 2. Domain Model
+## 2. Application Abstractions (recommended)
+
+For new code prefer the transaction-runner/unit-of-work abstractions over the classic and fluent
+CUD services (§5–§6 remain fully supported in 1.x). They work the same from CQRS handlers, plain
+service classes, minimal APIs, and background workers — no mediator is required.
+
+```csharp
+// Program.cs — core registration (idempotent)
+builder.Services.AddDddBase(options =>
+{
+    options.ScanAssemblies(typeof(Program).Assembly);   // IDomainEventHandler<T> discovery
+});
+
+// Line 1: your DbContext with DDD interceptors attached (options are DI-resolved,
+// so register DddEntityFrameworkOptions via AddDddEntityFramework before first use)
+builder.Services.AddDbContext<AppDbContext>((sp, o) => o.UseNpgsql(...).AddDddInterceptors(sp));
+
+// Line 2: EF adapter services bound to your context (services only — no interceptor wiring)
+builder.Services.AddDddEntityFramework<AppDbContext>(options =>
+{
+    options.EnableAuditing = true;      // stamp CreatedOn/UpdatedOn (UTC)
+    options.EnableSoftDelete = true;    // Delete -> IsDeleted + query filter
+});
+```
+
+```csharp
+// Your DbContext — one conventions line (EntityId<->Guid converter, Events ignored,
+// IHasConcurrencyToken marked as concurrency token):
+protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    => configurationBuilder.ConfigureDddConventions();
+
+// OnModelCreating: modelBuilder.ApplyDddSoftDeleteFilters();  // when soft delete is on
+```
+
+```csharp
+// Handler/service style — create the aggregate INSIDE the delegate:
+public async Task<Result<Guid>> Handle(CreateOrder command, CancellationToken ct)
+{
+    return await runner.ExecuteAsync(token =>
+    {
+        var order = new Order(command.CustomerId);   // raises OrderCreatedEvent internally
+        repository.Add(order);
+        return Task.FromResult(Result.Success(order.Id.Value));
+    }, cancellationToken: ct);
+    // runner saves + commits -> events dispatched -> handlers run in a fresh scope
+}
+```
+
+Rules worth knowing:
+
+- **Handlers run in a fresh DI scope** with their own DbContext and transaction — never reuse the
+  committing scope's context inside a handler.
+- **Load aggregates inside the runner delegate.** On execution-strategy retry the ChangeTracker is
+  cleared and the delegate re-runs; entities captured from outside would be detached and lost.
+- **Retry may re-run your delegate** (begin + work + save + commit run as one strategy unit), so the
+  work must be repeatable.
+- Events dispatch **only after the outermost commit** (or a successful non-transactional save).
+  A handler failure after commit throws `DomainEventDispatchException` (`Committed == true`):
+  the data is already written — do not blindly retry the whole operation; drain the retained
+  queue with `IUnitOfWork.DispatchPendingEventsAsync()` instead.
+- `ICrudService<T>` is the simple-CRUD convenience (`AddAndSaveAsync`, `UpdateAndSaveAsync` for
+  tracked instances, `UpdateDetachedAndSaveAsync` for full-row detached updates,
+  `DeleteAndSaveAsync`); rich aggregates use `IRepository<T>` + `IUnitOfWork`, or
+  `ITransactionRunner` when a transaction boundary is needed.
+- Custom `TimeProvider`: register it **before** `AddDddBase()` (which try-adds the system clock).
+
+## 3. Domain Model
 
 | Class | What it does | How to use |
 |-------|--------------|------------|
@@ -70,7 +137,7 @@ public class Order : AggregateRootBase
 
 ---
 
-## 3. Domain Events
+## 4. Domain Events
 
 | Class | What it does | How to use |
 |-------|--------------|------------|
@@ -94,16 +161,16 @@ public class OrderShippedHandler : IDomainEventHandler<OrderShippedEvent>
 > Tip: wire `PipelineExtensions.BeforeSaveChanges(dbContext, dispatcher, ct)` into your `DbContext.SaveChangesAsync`
 > so aggregate events are dispatched automatically whenever EF persists changes.
 >
-> Warning — double dispatch: fluent `DispatchEvent*` (§5) fires immediately after each operation, before
+> Warning — double dispatch: fluent `DispatchEvent*` (§6) fires immediately after each operation, before
 > commit. Dispatching the same logical event through both the fluent API and `BeforeSaveChanges` sends it
 > twice. Choose exactly one dispatch path per logical event.
 
 ---
 
-## 4. Classic CUD — `IBaseCud` / `BaseCud`
+## 5. Classic CUD — `IBaseCud` / `BaseCud`
 
 `IBaseCud<TContext, TEntity>` is the non-fluent CUD contract; `BaseCud<,>` is its implementation.
-Every mutating method **saves immediately** (unless a transaction is active — see §6).
+Every mutating method **saves immediately** (unless a transaction is active — see §7).
 
 **Methods**
 - `Task<bool> InsertAsync(TEntity entity)` / `InsertAsync(IEnumerable<TEntity> entities)`
@@ -115,7 +182,7 @@ Every mutating method **saves immediately** (unless a transaction is active — 
 - `Task<bool> BeginTransactionAsync(CudTransactionOptions? options, CancellationToken)` — starts a transaction with options (e.g. isolation level); joins the active transaction if one is already open.
 - `Task<bool> CommitAsync(CancellationToken)` — saves and commits the transaction.
 - `Task RollbackAsync(CancellationToken)` — rolls back the transaction and detaches tracked changes so they cannot be flushed by a later save.
-- Transactional (scoped) helpers — run work inside a transaction (see §6):
+- Transactional (scoped) helpers — run work inside a transaction (see §7):
   - `Task<bool> ExecuteInTransactionAsync(Func<Task<bool>> work, CudTransactionOptions? options = null, CancellationToken)` — commits when `work` returns `true`, rolls back when it returns `false` or throws (rethrown).
   - `Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> work, CudTransactionOptions? options = null, CancellationToken)` — commits and returns the result; rolls back and rethrows on failure.
 - Functional helpers:
@@ -140,7 +207,7 @@ await cud.InsertAsync(
 
 ---
 
-## 5. Fluent CUD — `IFluentCud` / `FluentCud`
+## 6. Fluent CUD — `IFluentCud` / `FluentCud`
 
 `IFluentCud<TContext, TEntity>` is a **fluent** wrapper around `IBaseCud` that merges CUD operations
 with **domain-event dispatching**. Each mutating call returns an `IFluentCudOperation` which is
@@ -187,11 +254,11 @@ await _cud.AddAsync(order)
 
 > Note: fluent `DispatchEvent` callbacks fire right after each operation (before any explicit
 > `CommitAsync`). If you need events to dispatch only after a successful commit, combine the
-> fluent API with a transaction (§6) and dispatch in the `onResult` overload.
+> fluent API with a transaction (§7) and dispatch in the `onResult` overload.
 
 ---
 
-## 6. Transactional Operations
+## 7. Transactional Operations
 
 Both `IBaseCud` and `IFluentCud` support explicit transactions **without any external state object**.
 Internally they open an EF Core `IDbContextTransaction` and flip an `_autoSave` flag so that
@@ -272,7 +339,7 @@ events are not recalled.
 
 ---
 
-## 7. Querying — Specifications & Extensions
+## 8. Querying — Specifications & Extensions
 
 | Class | What it does | How to use |
 |-------|--------------|------------|
@@ -309,7 +376,7 @@ var result = await dbContext.Set<Order>()
 
 ---
 
-## 8. Pagination
+## 9. Pagination
 
 | Class | What it does | How to use |
 |-------|--------------|------------|
@@ -323,7 +390,7 @@ PaginationResult<OrderDto> dto = page.FromPagination(page.Items.Select(ToDto));
 
 ---
 
-## 9. Dynamic DTO Builder
+## 10. Dynamic DTO Builder
 
 Builds dictionaries (or runtime types for Swagger) from aggregates, with support for ignoring
 properties, conditional ignores, and computed/extra properties.
@@ -354,7 +421,7 @@ order.ToDtoBuilder().ApplyProfile(new OrderProfile()).Build();
 
 ---
 
-## 10. Class Reference
+## 11. Class Reference
 
 ### Domain (`DDD.BaseModels`)
 - `BaseEntity` — base persisted entity (`Id`, `CreatedOn`, `UpdatedOn`).

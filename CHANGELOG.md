@@ -22,6 +22,30 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `DddBaseOptions.ScanAssemblies(...)`, idempotent via `TryAdd`
   (singleton dispatcher + `TimeProvider`, scoped scanned handlers).
   Existing `AddDDDBaseServices`/`ConfigDDDEvents` are unchanged.
+- EF implementations of the Phase 1 abstractions (single project for now;
+  namespaces under `DDD.BaseModels.EntityFrameworkCore`): `EfUnitOfWork<TContext>`
+  with a scoped, reference-keyed pending-event queue (snapshot before save,
+  dispatch only after outermost commit or non-transactional save,
+  `DomainEventDispatchException` on post-commit handler failure),
+  `EfTransactionRunner<TContext>` (join mode, one execution-strategy unit,
+  tracker+snapshot clearing on rollback/retry, dispatch strictly after the
+  strategy returns), `EfRepository<TContext, TAggregate>`, and
+  `EfCrudService<TContext, TEntity>` (only `DbUpdateConcurrencyException`
+  maps to `Error.Conflict`). Registration via
+  `AddDddEntityFramework<TContext>(options)` (idempotent; open-generic
+  repository/crud services via arity-1 adapters) plus
+  `DbContextOptionsBuilder.AddDddInterceptors(IServiceProvider)` for the
+  consumer's own `AddDbContext` call.
+- Opt-in save pipeline: `DddEntityFrameworkOptions` (auditing, soft delete,
+  concurrency token; all default off), `DddSaveChangesInterceptor`
+  (UTC audit stamps via `TimeProvider`, soft-delete conversion, token
+  rotation), `ConfigureDddConventions` (EntityId↔Guid converter, Events
+  ignored, concurrency-token marking), and `ApplyDddSoftDeleteFilters`.
+  `BaseEntity` now implements `IAuditable` (additive).
+- `DomainEventDispatcher` no longer uses `dynamic`: handlers are invoked
+  through a cached typed invoker, so non-public handler types dispatch
+  correctly (previously `RuntimeBinderException`). Sequential order and
+  exception propagation are unchanged.
 - EF Core central versions are now per target framework: `net8.0` stays on
   EF Core 8.0.19, `net10.0` uses EF Core 10.0.16. The test project
   multi-targets `net8.0;net10.0`, so `dotnet test` runs the suite on both.
