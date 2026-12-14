@@ -538,6 +538,35 @@ public class BaseCudTests
             await cud.DeleteAsync(entity, CancelledToken()));
     }
 
+    // Regression (Phase 0 bug 3): the service must never dispose a
+    // DbContext it did not create; the DI scope owns the context.
+    [Fact]
+    public async Task DisposeAsync_DoesNotDisposeContext()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.DisposeAsync();
+
+        // Context still usable by its owner (throws ObjectDisposedException
+        // if the service disposed it).
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task DisposeAsync_WithTransaction_DisposesTransactionOnly()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+        await cud.DisposeAsync();
+
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
     [Fact]
     public async Task SaveAsync_CancelledToken_ThrowsOperationCanceled()
     {

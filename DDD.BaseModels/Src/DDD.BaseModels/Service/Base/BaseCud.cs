@@ -35,7 +35,9 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             _transaction = null;
         }
 
-        await context.DisposeAsync();
+        // Deliberately do not dispose the injected DbContext: this service
+        // did not create it (the DI scope owns it), and other services
+        // sharing the scope may still be using it.
     }
 
     public Task<bool> InsertAsync(TEntity entity, CancellationToken cancellationToken = default)

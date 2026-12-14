@@ -21,6 +21,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `BaseCud.DisposeAsync` (and therefore `FluentCud.DisposeAsync`, which
+  chains into it) no longer disposes the injected `DbContext`. A service
+  must never dispose a context it did not create; the DI scope owns the
+  context. Only the service's own transaction is disposed.
 - Cancellation is no longer swallowed by bool CUD operations: every
   `catch (Exception)` path in `BaseCud` (insert/update/delete/save/commit)
   rethrows `OperationCanceledException`. Previously a cancelled call was

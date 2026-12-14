@@ -242,4 +242,16 @@ public class FluentCudTests
 
         Assert.Equal(0, SampleEventHandler.CallCount);
     }
+    // Regression (Phase 0 bug 3): disposing the fluent wrapper must not
+    // dispose the shared DbContext either.
+    [Fact]
+    public async Task DisposeAsync_DoesNotDisposeContext()
+    {
+        await using var fixture = new FluentFixture();
+
+        await fixture.Fluent.DisposeAsync();
+
+        Assert.Equal(0, await fixture.Context.Samples.CountAsync());
+    }
+
 }
