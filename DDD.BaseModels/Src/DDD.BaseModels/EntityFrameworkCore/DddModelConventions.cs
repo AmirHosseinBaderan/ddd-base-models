@@ -4,7 +4,9 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using DDD.BaseModels.Application;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DDD.BaseModels.EntityFrameworkCore;
 
@@ -33,6 +35,44 @@ public static class DddEfServiceCollectionExtensions
 
         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
         return builder.AddInterceptors(new DddSaveChangesInterceptor(options, clock));
+    }
+
+    /// <summary>Registers the EF adapter services bound to
+    /// <typeparamref name="TContext"/>: the <see cref="DddEntityFrameworkOptions"/>
+    /// singleton (from <paramref name="configure"/>), scoped
+    /// <see cref="IUnitOfWork"/> and <see cref="ITransactionRunner"/>, and the
+    /// open-generic <see cref="IRepository{T}"/> / <see cref="ICrudService{T}"/>
+    /// pairs. Services only — interceptors are attached to the consumer's
+    /// context via <see cref="AddDddInterceptors"/> on the AddDbContext call.
+    /// Idempotent: repeated calls keep the first registrations (TryAdd-based).</summary>
+    /// <typeparam name="TContext">The consumer's DbContext type.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Optional feature-flag configuration.</param>
+    /// <returns>The service collection, for chaining.</returns>
+    public static IServiceCollection AddDddEntityFramework<TContext>(
+        this IServiceCollection services,
+        Action<DddEntityFrameworkOptions>? configure = null)
+        where TContext : DbContext
+    {
+        if (services.All(d => d.ServiceType != typeof(DddEntityFrameworkOptions)))
+        {
+            var options = new DddEntityFrameworkOptions();
+            configure?.Invoke(options);
+            services.AddSingleton(options);
+        }
+
+        services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
+        services.TryAddScoped<ITransactionRunner, EfTransactionRunner<TContext>>();
+        // Forward the abstract DbContext to TContext so the arity-1 adapter
+        // implementations can be open-generic registered (Microsoft DI
+        // requires equal generic arity; see EfRepository<TAggregate>).
+        services.TryAddScoped<DbContext>(sp => sp.GetRequiredService<TContext>());
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped(typeof(IRepository<>), typeof(EfRepository<>)));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped(typeof(ICrudService<>), typeof(EfCrudService<>)));
+
+        return services;
     }
 
     /// <summary>Registers the DDD model conventions, normally from the

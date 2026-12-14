@@ -11,7 +11,7 @@ namespace DDD.BaseModels.EntityFrameworkCore;
 /// (unique-constraint violations included) and cancellation propagate.</summary>
 /// <typeparam name="TContext">The consumer's DbContext type.</typeparam>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-public sealed class EfCrudService<TContext, TEntity>(TContext context, IUnitOfWork unitOfWork)
+public class EfCrudService<TContext, TEntity>(TContext context, IUnitOfWork unitOfWork)
     : ICrudService<TEntity>
     where TContext : DbContext
     where TEntity : BaseEntity
@@ -101,3 +101,15 @@ public sealed class EfCrudService<TContext, TEntity>(TContext context, IUnitOfWo
         }
     }
 }
+
+/// <summary>DI arity-1 adapter for open-generic registration, mirroring
+/// <see cref="EfRepository{TAggregate}"/>: register this type for
+/// <c>ICrudService&lt;&gt;</c> (see the two-parameter EfCrudService
+/// for the full contract).</summary>
+/// <typeparam name="TEntity">The entity type.</typeparam>
+public sealed class EfCrudService<TEntity>(DbContext context, IUnitOfWork unitOfWork)
+    : EfCrudService<DbContext, TEntity>(context, unitOfWork)
+    where TEntity : BaseEntity
+{
+}
+
