@@ -1,6 +1,6 @@
 ﻿namespace DDD.BaseModels;
 
-public class BaseEntity
+public class BaseEntity : IAuditable
 {
     public EntityId Id { get; set; } = null!;
 

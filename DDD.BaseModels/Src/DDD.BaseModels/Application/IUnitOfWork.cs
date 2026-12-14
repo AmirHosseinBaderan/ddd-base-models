@@ -27,9 +27,11 @@ public interface IUnitOfWork
     /// <returns>A task that completes when the save (and any due dispatch) finished.</returns>
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Drains the scoped pending-event queue (retry/manual path
-    /// after a post-commit handler failure) and also rescans tracked
-    /// aggregates for pending events. No-op while a transaction is active.</summary>
+    /// <summary>Drains the scoped pending-event queue only (no change-tracker
+    /// rescan, so events of unsaved aggregates never dispatch) — the
+    /// retry/manual path after a post-commit handler failure. No-op while a
+    /// transaction is active; throws <see cref="DomainEventDispatchException"/>
+    /// on handler failure.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when the queue is drained.</returns>
     Task DispatchPendingEventsAsync(CancellationToken cancellationToken = default);

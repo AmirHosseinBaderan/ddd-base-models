@@ -35,6 +35,7 @@ folder `DDD.BaseModels/` containing the solution. Do not "fix" the nesting unask
 | `…/Src/DDD.BaseModels/Service/Base/` | CUD + query | `IBaseCud`/`BaseCud`, `IFluentCud`/`FluentCud`/`FluentCudOperation`, `QueryExtension` |
 | `…/Src/DDD.BaseModels/Service/Specification/` | Query | `ISpecification<T>`, `BaseSpecification<T>`, `SpecificationEvaluator` |
 | `…/Src/DDD.BaseModels/Service/Pagination/` | Query | `PaginationResult<TResult>`, `PaginationExtension` |
+| `…/Src/DDD.BaseModels/EntityFrameworkCore/` | EF adapter | `EfUnitOfWork`/`EfTransactionRunner`/`EfRepository`/`EfCrudService`, `DddSaveChangesInterceptor`, options, conventions, `AddDddInterceptors`/`AddDddEntityFramework` |
 | `…/Src/DDD.BaseModels/Service/Dto/` | DTO | `DtoBuilder<T>`, `DtoFactory`, `DtoProfile<T>`, `DtoProfileRegistry`, `TypeBuilderExtensions` |
 | `…/Src/DDD.BaseModels/Config.cs` / `Usings.cs` | Wiring | `DddConfig.AddDDDBaseServices()` / `ConfigDDDEvents(assembly)` / `AddDddBase(options)`; global usings (EF Core, `System.Linq.Expressions`) |
 | `DDD.BaseModels/Src/Test/` | Tests | xUnit project mirroring library areas: `Cud/`, `Domain/`, `Dto/`, `Events/`, `Query/`, `Infrastructure/` |
@@ -72,9 +73,13 @@ dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~Test.Cud"
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~BaseCudTests.InsertAsync_Single"
 ```
 
+<<<<<<< HEAD
 <- All tests: 111 passed per TFM (`net8.0` and `net10.0`) on clean merged
   `main`/`release/1.x` (Phase 1). Filter syntax is VSTest
   `FullyQualifiedName~<substring>`; add `-f net8.0` to test one TFM.
+=======
+- All tests: 156 passed per TFM (`net8.0` and `net10.0`) on clean `release/1.x`. Filter syntax is VSTest `FullyQualifiedName~<substring>`; add `-f net8.0` to test one TFM.
+>>>>>>> release/1.x
 - **No run command** — class library; `dotnet run` will fail.
 - `dotnet format DDD.BaseModels.sln --verify-no-changes` currently **fails** on
   unmodified `main` (pre-existing whitespace in `Service/Base/QueryExtension.cs` and
