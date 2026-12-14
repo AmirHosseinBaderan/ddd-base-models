@@ -157,14 +157,12 @@ that run *after* the CUD operation completes.
 
 The operation is awaitable, so you can `await` it directly; chaining multiple `DispatchEvent` calls is supported.
 
-**Usage (matches the requested API)**
+**Usage**
 ```csharp
+// Condition-based dispatch (true/false events)
 await _cud.AddAsync(entity)
-    .DispatchEvent(condition, true: () => new TrueEvent(), false: () => new FalseEvent());
-```
+    .DispatchEvent(condition, () => new TrueEvent(), () => new FalseEvent());
 
-**More examples**
-```csharp
 // Only dispatch when the insert actually succeeded
 await _cud.AddAsync(order)
     .DispatchEvent(() => new OrderCreatedEvent(order.Id));
