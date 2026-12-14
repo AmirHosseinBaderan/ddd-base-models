@@ -33,6 +33,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `PipelineExtensions.BeforeSaveChanges` now clears aggregate events only
+  after a successful dispatch. If a handler throws, the exception
+  propagates and the events stay on the aggregate for retry (previously
+  they were cleared first and lost). The double-dispatch risk between
+  fluent `DispatchEvent*` and this pipeline is now documented in both the
+  XML docs and the README; the full single-mechanism fix is designed in
+  `docs/refactor-proposal.md`.
 - **BREAKING (source/binary): `EntityId.Value` is now init-only**
   (`{ get; init; }` instead of `{ get; set; }`). Mutating a persisted id's
   `Value` after creation no longer compiles. Construct ids with

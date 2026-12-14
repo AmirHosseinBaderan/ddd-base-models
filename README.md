@@ -77,7 +77,7 @@ public class Order : AggregateRootBase
 | `IDomainEventDispatcher` | Dispatches a collection of `IDomainEvent`s to their handlers. | Injected automatically; you normally don't call it directly. |
 | `DomainEventDispatcher` | Default dispatcher. Resolves `IDomainEventHandler<T>` for each event from a **scoped** service provider and invokes `HandleAsync`. | Registered by `ConfigDDDEvents`. |
 | `IDomainEventHandler<T>` | Handles a single event type. | Implement `HandleAsync(T domainEvent, CancellationToken ct)`. |
-| `PipelineExtensions.BeforeSaveChanges` | Extension on `DbContext` that pulls pending events from `AggregateRootBase` entities in the change tracker, clears them, and dispatches them in one batch. | Call inside your `SaveChangesAsync` override (or before commit). |
+| `PipelineExtensions.BeforeSaveChanges` | Extension on `DbContext` that pulls pending events from `AggregateRootBase` entities in the change tracker, dispatches them in one batch, and clears them only after a successful dispatch (a throwing handler propagates and the events are retained for retry). | Call inside your `SaveChangesAsync` override (or before commit). |
 
 **Event handler example**
 ```csharp
@@ -93,6 +93,10 @@ public class OrderShippedHandler : IDomainEventHandler<OrderShippedEvent>
 
 > Tip: wire `PipelineExtensions.BeforeSaveChanges(dbContext, dispatcher, ct)` into your `DbContext.SaveChangesAsync`
 > so aggregate events are dispatched automatically whenever EF persists changes.
+>
+> Warning — double dispatch: fluent `DispatchEvent*` (§5) fires immediately after each operation, before
+> commit. Dispatching the same logical event through both the fluent API and `BeforeSaveChanges` sends it
+> twice. Choose exactly one dispatch path per logical event.
 
 ---
 
