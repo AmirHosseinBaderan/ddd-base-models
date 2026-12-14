@@ -17,7 +17,10 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
     <TreatWarningsAsErrors Condition="'$(MSBuildProjectName)' == 'DDD.BaseModels'">true</TreatWarningsAsErrors>
-    <WarningsNotAsErrors>NU1900;CS1591</WarningsNotAsErrors>
+    <!-- NU1902: advisory on Microsoft.Build.Tasks.Git, a build-time-only
+         SourceLink task (PrivateAssets=All, never shipped to consumers).
+         Kept visible as a warning; revisit when a patched task ships. -->
+    <WarningsNotAsErrors>NU1900;NU1902;CS1591</WarningsNotAsErrors>
 
     <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' == 'DDD.BaseModels'">true</GenerateDocumentationFile>
 
