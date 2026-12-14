@@ -60,6 +60,8 @@ Rules:
   mention a context type.
 - Core depends only on DI/logging abstractions beyond the BCL — explicitly
   referenced by the core `.csproj`, not inherited transitively from EF Core.
+  `Microsoft.Extensions.Logging.Abstractions` is dropped from core in
+  Phase 4 if nothing in core uses it after the EF move (grep-verified there).
 - Never a mediator reference anywhere. CQRS consumers wire handlers to
   `IRepository`/`ITransactionRunner` themselves; plain service-layer and
   minimal-API consumers call the same abstractions directly.
@@ -104,7 +106,10 @@ source break listed in §3.2).
 ### 1.3 Release strategy and 1.x compatibility path
 
 **1.x is a single package.** Phases 1–3 ship as 1.x from a maintenance
-branch (`release/1.x`, cut from 1.10.0 on `main`). No type moves between
+branch (`release/1.x`, cut from the 1.10.0 commit). After each 1.x phase,
+`release/1.x` is **merged** into the 2.0 line (`main`) — never cherry-picked —
+so Phases 1 and 2 are part of 2.0 history. Phases 4–6 happen on the 2.0 line.
+No type moves between
 packages inside a 1.x release: through Phase 3 everything — new
 abstractions, EF implementations, and the existing API — lives in the one
 `DDD.BaseModels` project/assembly (the "EF adapter" code of §1.1 exists as
@@ -116,10 +121,14 @@ Phase 0 fixes).
 (low-priority smells) and Phase 6 (release prep) run there and ship as
 `2.0.0-preview.*` builds before the stable `2.0.0`. The package split, type
 moves, and member deletions in §1.4/§3 happen only in 2.0 — never in a 1.x
-release. Cherry-picks between the branches are the maintainer's call per fix.
+release. Integration between the branches is by merge only (above).
 
 - `[Obsolete("Use X instead", false)]` attributes are added in Phase 3 to the
-  members in the migration table (§3) marked "obsolete". Attributes only:
+  members in the migration table (§3) marked "obsolete", with a localized
+  `#pragma warning disable CS0618` inside the legacy implementations
+  (`BaseCud`, `FluentCud`, `PipelineExtensions`, `DddConfig` and their
+  internal call sites) and a scoped `NoWarn` for the legacy test folders —
+  `TreatWarningsAsErrors` is not weakened globally. Attributes only:
   the existing implementations are **not** re-implemented in Phase 3; they
   keep their exact 1.10.0 behavior until deletion in 2.0, protected by the
   existing regression suite (§5).
@@ -249,6 +258,10 @@ public sealed record TransactionOptions
 /// (d) The runner always calls SaveChangesAsync after the work succeeds
 ///     (and before commit) — work never saves implicitly itself; a failed
 ///     Result from the work rolls back without saving.
+/// (e) When the work throws or returns a failed Result, the runner rolls
+///     back AND clears the ChangeTracker (detaching tracked changes so a
+///     later save cannot resurrect them — the BaseCud.RollbackAsync
+///     behavior since Phase 0).
 /// - An empty transaction commits successfully.
 /// - Domain events dispatch only after the outermost successful commit (§2.6).
 /// </summary>
@@ -356,19 +369,26 @@ Today there are three dispatch entry points (manual, `BeforeSaveChanges`
 pre-save, fluent pre-commit) and the same logical event can fire twice.
 Proposed single mechanism:
 
-- EF `IUnitOfWork` and `ITransactionRunner` (EF adapter) own the timing,
-  with these exact rules:
-  - `IUnitOfWork.SaveChangesAsync` **inside an active transaction saves but
-    never dispatches**. Dispatch happens only after the outermost commit
-    (owned by the outermost runner), or after a successful save outside any
-    transaction.
-  - A joined runner (rule (a) in §2.2) **never dispatches**.
-  - Dispatch point: collect events from tracked aggregates → dispatch →
-    clear. Clearing happens only after successful dispatch (Phase 0 already
-    fixed this half for `BeforeSaveChanges`). A rolled-back transaction
-    dispatches nothing; the events stay on their aggregates.
-  - `DispatchPendingEventsAsync` (§2.2) is the retry/manual path: it
-    dispatches retained events, and is a no-op while a transaction is active.
+- The EF `IUnitOfWork` keeps a **scoped pending-event queue** for the whole
+  scope; the `ITransactionRunner` (EF adapter) drives it at commit time.
+  Exact pipeline:
+  - Events are **snapshotted before `SaveChanges`** (aggregates removed by
+    the save are detached afterwards, so scanning the tracker after the
+    save would lose their events) and enqueued with their aggregate.
+  - Inside an active transaction `SaveChangesAsync` saves but never
+    dispatches. If the save or the (outermost) commit fails, the snapshot
+    is discarded, nothing dispatches, and the aggregates keep their events.
+  - After a successful outermost commit — or a successful save outside any
+    transaction — the snapshot is dispatched; each successfully dispatched
+    event is removed from its aggregate and from the queue.
+  - A joined runner (rule (a) in §2.2) **never dispatches**; only the
+    outermost commit does.
+  - On handler failure the remaining events stay in the scoped queue;
+    `DispatchPendingEventsAsync` drains the queue and also rescans tracked
+    aggregates (retry/manual path; no-op while a transaction is active).
+  - Events raised by handlers during a dispatch pass are **not** dispatched
+    in the same pass; they stay pending for the next save or
+    `DispatchPendingEventsAsync` call.
 - Failure honesty (documented on the interfaces, no delivery guarantee):
   if a handler throws after commit, the commit stands (it is durable), the
   exception propagates to the caller of `SaveChangesAsync`/`ExecuteAsync`,
@@ -376,9 +396,35 @@ Proposed single mechanism:
   have run. Not-yet-dispatched events (including the failed one) are
   retained **in memory only** in the aggregates' buffers for a later retry
   in the same scope; if the process dies after commit they are lost.
-  Callers own catching, logging and retrying (§6 resolved). A real
-  delivery guarantee would need a transactional outbox — future work,
-  explicitly out of scope here.
+  Callers own catching, logging and retrying (§6 resolved). A failure
+  after a successful commit is thrown as the new public
+  `DomainEventDispatchException` (core, `DDD.BaseModels` namespace):
+
+  ```csharp
+  public sealed class DomainEventDispatchException : Exception
+  {
+      /// <summary>Always true: this exception is only thrown after a
+      /// successful commit/save. Callers must treat it as "data committed,
+      /// side effects failed" and must not blindly retry the whole
+      /// operation (the write already happened).</summary>
+      public bool Committed => true;
+
+      /// <summary>Events that were not delivered (the failing event first),
+      /// still queued for DispatchPendingEventsAsync.</summary>
+      public IReadOnlyList<IDomainEvent> UndeliveredEvents { get; }
+
+      public DomainEventDispatchException(
+          IReadOnlyList<IDomainEvent> undeliveredEvents, Exception innerException);
+  }
+  ```
+
+  A real delivery guarantee would need a transactional outbox — future
+  work, explicitly out of scope here.
+- **Documentation duties** (XML docs on the new interfaces + README decision
+  guide, Phase 2): handlers dispatched after commit run in a fresh DI scope
+  with their own `DbContext` and transaction (they must not reuse the
+  committing scope's context); aggregates must be loaded inside the runner
+  delegate; retry may re-run the whole delegate, so work must be repeatable.
 - `PipelineExtensions.BeforeSaveChanges` and fluent `DispatchEvent*` get
   `[Obsolete]` attributes in Phase 3 (legacy timing kept, warning text says
   so) and are removed in 2.0. Migration: delete the fluent chain / pipeline
@@ -558,7 +604,7 @@ attribute added (implementation untouched); 2.0 = removed.
 | `PipelineExtensions.BeforeSaveChanges` | UoW/runner post-commit dispatch (§2.6); `DispatchPendingEventsAsync` for retry/manual flows | Obsolete Phase 3, removed 2.0 | Dispatch after outermost commit / successful non-transactional save instead of before save; clear-after-success kept from Phase 0. |
 | `DddConfig.AddDDDBaseServices()` | `AddDddEntityFramework<TContext>()` (+ `AddDddInterceptors(sp)` on the consumer's `AddDbContext`, §2.8) | Obsolete Phase 3, removed 2.0 | Also registers UoW/runner/repository/crud; idempotent. |
 | `DddConfig.ConfigDDDEvents(assembly)` | `AddDddBase(o => o.ScanAssemblies(assembly))` | Obsolete Phase 3, removed 2.0 | Idempotent; assembly scan unchanged. |
-| `EntityId.Value { get; set; }` | init-only (shipped in 1.10.0) | Removed-setter already | Documented breaking change in 1.10.0 CHANGELOG. |
+| `EntityId.Value { get; set; }` | init-only was added in the unpublished 1.10.0 build; reverted to a setter on `release/1.x`, init-only kept for the 2.0 line only | Setter on 1.x; init-only in 2.0 | 1.10.0 was never published (not on nuget.org when checked), so no consumer break occurred; the 2.0 line re-applies init-only as part of the major bump. |
 | `BaseCud`/`FluentCud` (internal) | Deleted with the classic/fluent API in 2.0 (Phase 4 split); new EF implementations behind core interfaces | Internal; removed 2.0 | No public surface. |
 | `QueryExtension.ToPaginationAsync` | `AsyncQueryExtension.ToPaginationAsync` (EF adapter, same namespace) | Moved Phase 4 (2.0 branch) | Class rename is a 2.0 source break; `using` unchanged. |
 | `SpecificationEvaluator` | Same type/namespace in the EF adapter project | Moved Phase 4 (2.0 branch) | Consumers must reference the EF package; core-only consumers lose the evaluator (it needs EF `Include`). |
@@ -568,8 +614,10 @@ attribute added (implementation untouched); 2.0 = removed.
 
 ## 4. Phased plan (every phase builds and passes tests alone)
 
-Branch model (§1.3): Phases 1–3 on `release/1.x` (single package); Phases
-4–6 on the `2.0` branch (`2.0.0-preview.*` → `2.0.0`).
+Branch model (§1.3): `release/1.x` cut from the 1.10.0 commit carries
+Phases 1–3 (single package) and is **merged** into `main` (the 2.0 line)
+after each phase — never cherry-picked, so Phases 1–2 are in 2.0 history.
+Phases 4–6 happen on `main` (`2.0.0-preview.*` → `2.0.0`).
 
 - **Phase 1 — new abstractions beside the old API (`release/1.x`, 1.x).**
   Add `Result`/`Error`, `IUnitOfWork`, `ITransactionRunner`,
@@ -591,7 +639,11 @@ Branch model (§1.3): Phases 1–3 on `release/1.x` (single package); Phases
   Integration tests on SQLite per §5. Old `IBaseCud` implementation untouched
   except delegating dispatch to the new invoker.
 - **Phase 3 — obsolete attributes only (`release/1.x`, 1.x).**
-  `[Obsolete("Use X instead", false)]` on every §3 member. The old
+  `[Obsolete("Use X instead", false)]` on every §3 member, with localized
+  `#pragma warning disable CS0618` in the legacy implementations
+  (`BaseCud`, `FluentCud`, `PipelineExtensions`, `DddConfig`, internal call
+  sites) and scoped `NoWarn` for legacy test folders; warnings-as-errors
+  stays on globally. The old
   classic/fluent services are **not** re-implemented: implementations stay
   exactly as in 1.10.0 until deletion in 2.0, and the existing regression
   suite (91 tests at 1.10.0, growing) is the protection that their behavior
@@ -641,7 +693,9 @@ in-memory, sequential execution, `SampleEventHandler.Reset()` discipline.
   `BaseEntity`; `ValueObject` empty-components hash (Phase 5).
 - **EF integration (SQLite), per TFM** (`Test` multi-targets
   `net8.0;net10.0`): transaction commit persists all; rollback on
-  exception and on failed `Result`; join existing transaction (inner work
+  exception and on failed `Result`, each followed by a `ChangeTracker`
+  clear (a later save must not resurrect rolled-back changes — the
+  Phase 0 `RollbackAsync` regression); join existing transaction (inner work
   does not commit and does not dispatch); empty transaction succeeds;
   cancellation propagates through runner/UoW/crud and rolls back;
   concurrency conflict → `ErrorKind.Conflict` via crud service (and a
@@ -651,10 +705,13 @@ in-memory, sequential execution, `SampleEventHandler.Reset()` discipline.
   generates keys, `Events` ignored, concurrency token metadata present);
   **event timing rules (§2.6):** `SaveChangesAsync` inside a transaction
   dispatches nothing, outermost commit dispatches once, non-transactional
-  save dispatches, joined runner dispatches nothing; failing handler
-  post-commit: commit stands, exception surfaces, events retained in
-  memory, retry via `DispatchPendingEventsAsync` in the same scope
-  dispatches the retained events; execution-strategy path — SQLite has no
+  save dispatches, joined runner dispatches nothing; snapshot-before-save
+  keeps events of aggregates removed by the save; handler-raised events
+  wait for the next pass; failing handler post-commit: commit stands,
+  `DomainEventDispatchException` (Committed=true, undelivered events)
+  surfaces, events retained in the scoped queue, retry via
+  `DispatchPendingEventsAsync` in the same scope drains them;
+  execution-strategy path — SQLite has no
   retrying strategy by default, so assert with a counting/failing-once
   wrapper strategy that the runner routes begin+work+save+commit through
   one `ExecuteAsync`, clears the `ChangeTracker` before the retry, and
