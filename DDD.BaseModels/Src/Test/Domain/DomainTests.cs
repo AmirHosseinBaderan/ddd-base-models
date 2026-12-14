@@ -61,14 +61,20 @@ public class EntityIdTests
     }
 
     [Fact]
-    public void Value_IsInitOnly()
+    public void Value_Setter_IsPlainOn1x()
     {
-        // Init-only setters carry a IsExternalInit required modifier; a
-        // plain setter does not. Mutation after creation must not compile.
+        // 1.x line: 1.10.0 was never published, so the init-only change was
+        // reverted here and deferred to 2.0. A plain setter carries no
+        // IsExternalInit required modifier, and mutation compiles.
         var property = typeof(EntityId).GetProperty(nameof(EntityId.Value));
         Assert.NotNull(property);
-        Assert.Contains(typeof(IsExternalInit),
+        Assert.DoesNotContain(typeof(IsExternalInit),
             property!.SetMethod!.ReturnParameter.GetRequiredCustomModifiers());
+
+        var id = EntityId.CreateUniqueId();
+        var replacement = Guid.NewGuid();
+        id.Value = replacement;
+        Assert.Equal(replacement, id.Value);
     }
 
     [Fact]

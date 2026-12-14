@@ -6,6 +6,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Correction: 1.10.0 was never published (not on nuget.org), so the
+  `EntityId.Value` init-only change in its notes below is reverted on the
+  1.x line — `Value` is a normal setter again here. Init-only is deferred
+  to the 2.0 line only.
+
 ## [1.10.0] - 2026-12-14
 
 ### Added
