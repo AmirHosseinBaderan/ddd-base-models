@@ -73,13 +73,9 @@ dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~Test.Cud"
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~BaseCudTests.InsertAsync_Single"
 ```
 
-<<<<<<< HEAD
-<- All tests: 111 passed per TFM (`net8.0` and `net10.0`) on clean merged
-  `main`/`release/1.x` (Phase 1). Filter syntax is VSTest
+- All tests: 156 passed per TFM (`net8.0` and `net10.0`) on clean merged
+  `main`/`release/1.x` (Phase 2). Filter syntax is VSTest
   `FullyQualifiedName~<substring>`; add `-f net8.0` to test one TFM.
-=======
-- All tests: 156 passed per TFM (`net8.0` and `net10.0`) on clean `release/1.x`. Filter syntax is VSTest `FullyQualifiedName~<substring>`; add `-f net8.0` to test one TFM.
->>>>>>> release/1.x
 - **No run command** — class library; `dotnet run` will fail.
 - `dotnet format DDD.BaseModels.sln --verify-no-changes` currently **fails** on
   unmodified `main` (pre-existing whitespace in `Service/Base/QueryExtension.cs` and
