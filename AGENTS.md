@@ -13,13 +13,13 @@ no application, no HTTP layer, no `DbContext` of its own, nothing to run.
 
 | Item | Value (from repo files) |
 |---|---|
-| Language / framework | C# (`net8.0`), `Nullable` + `ImplicitUsings` enabled in both projects |
-| SDK pin | None — no `global.json`; any SDK supporting `net8.0` |
-| Package version | `<Version>1.8.0</Version>` in library `.csproj` (`GeneratePackageOnBuild` = `True`) |
-| Production dependency | `Microsoft.EntityFrameworkCore` `8.0.19` — the only direct package |
+| Language / framework | C# (library `net8.0;net10.0`, tests `net8.0`), `Nullable` + `ImplicitUsings` via `Directory.Build.props` |
+| SDK pin | `global.json` at repo root: SDK 10.0.404, `rollForward: latestFeature` |
+| Package version | `<Version>1.10.0</Version>` in library `.csproj` (`GeneratePackageOnBuild` = `True`); see `CHANGELOG.md` |
+| Production dependency | `Microsoft.EntityFrameworkCore` + `.Relational` `8.0.19`, versions via CPM (`Directory.Packages.props`) |
 | Test stack | xUnit 2.9.2, `Microsoft.NET.Test.Sdk` 17.12.0, EF Core Sqlite 8.0.19 (in-memory), coverlet 6.0.2 |
 | DI | `Microsoft.Extensions.DependencyInjection` abstractions (transitive via EF Core) |
-| CI / Docker / lint | None — no CI workflow, Dockerfile, `.editorconfig`, or analyzer config |
+| CI / Docker / lint | GitHub Actions (`.github/workflows/ci.yml`: restore/build/test); `.editorconfig` at repo root; minimal analyzers in `Directory.Build.props` |
 
 ## 3. Repository layout
 
@@ -45,17 +45,19 @@ which tests rely on (`BaseCud`, `FluentCud` are `internal`).
 
 ## 4. Dependency management
 
-- **No Central Package Management, no lock file.** No `Directory.Packages.props`, no
-  `packages.lock.json`; every `PackageReference` carries `Version=` inline in its own
-  `.csproj`. Do not invent a central version file.
-- EF Core is pinned twice by hand: `Microsoft.EntityFrameworkCore` 8.0.19 (library) and
-  `Microsoft.EntityFrameworkCore.Sqlite` 8.0.19 (tests). Bump both together, then
-  restore/build/test. See the `manage-dependencies` skill.
+- **Central Package Management is on.** `DDD.BaseModels/Directory.Packages.props` holds
+  every `PackageVersion`; `.csproj` files carry no `Version=`. No lock file.
+- EF Core versions live in `Directory.Packages.props` only: `Microsoft.EntityFrameworkCore`
+  8.0.19 (library) and `Microsoft.EntityFrameworkCore.Sqlite` 8.0.19 (tests) — bump both
+  entries together, then restore/build/test. See the `manage-dependencies` skill.
+- `DDD.BaseModels/nuget.config` pins restore to nuget.org (all packages are public);
+  don't commit changes to it for machine-local feeds.
 - `Src/Test/Dto/DtoTest.cs` uses `Newtonsoft.Json`, **not** a direct reference — it
   arrives transitively via `Microsoft.NET.Test.Sdk`. Don't add new code depending on
   transitive-only packages without checking first.
 - Shipping a public-API change means bumping `<Version>` in the library `.csproj`
-  (builds produce the package). README still says v1.7.0; the project is 1.8.0.
+  (builds produce the package) and adding a `CHANGELOG.md` entry. README header
+  carries the same version.
 
 ## 5. Commands
 
@@ -69,7 +71,7 @@ dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~Test.Cud"
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~BaseCudTests.InsertAsync_Single"
 ```
 
-- All tests: 45 passed on clean `main`. Filter syntax is VSTest `FullyQualifiedName~<substring>`.
+- All tests: 91 passed on clean `main` (post Phase 0). Filter syntax is VSTest `FullyQualifiedName~<substring>`.
 - **No run command** — class library; `dotnet run` will fail.
 - `dotnet format DDD.BaseModels.sln --verify-no-changes` currently **fails** on
   unmodified `main` (pre-existing whitespace in `Service/Base/QueryExtension.cs` and
@@ -90,9 +92,11 @@ dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~BaseCudTests.Inser
   `PaginationResult`+`PaginationExtension` in `Pagination.cs`) — match neighbours.
 - **Classic CUD** (`IBaseCud`/`BaseCud`): saves immediately unless a transaction is
   active (`_autoSave`). Errors are **caught, `LogError(ex, "Exception in …")`, and
-  returned as `false`** — never thrown. Functional overloads
-  (`InsertAsync(existExpression, exist, create, final)`, `UpdateAsync(id, notFound,
-  final, update)`) follow the same rule.
+  returned as `false`** — never thrown, except `OperationCanceledException`, which
+  propagates (Phase 0). Success means "no exception": a zero-row save/commit returns
+  `true`. Functional overloads (`InsertAsync(existExpression, exist, create, final)`,
+  `UpdateAsync(id, notFound, final, update)`) catch nothing — exceptions (including
+  cancellation via their new trailing `CancellationToken`) propagate to the caller.
 - **Fluent CUD** (`IFluentCud`/`FluentCud`): wraps `IBaseCud` (`AddAsync`→`InsertAsync`);
   each call returns awaitable `IFluentCudOperation`; `DispatchEvent*` runs after the CUD
   call. `DispatchEvent(...)`/`DispatchEventIf(...)` fire only on success;
@@ -170,8 +174,9 @@ contains `Update `/`Create ` variants; use the exact lowercase form now. Full wo
   (or documented reason it doesn't); transactions delegate.
 - **Don't** make `BaseCud`/`FluentCud` public or widen APIs casually — `internal`
   behind public interfaces, exposed to tests only via `InternalsVisibleTo`.
-- **Don't** dispose casually: `BaseCud.DisposeAsync` (`BaseCud.cs:27`) disposes the
-  injected `DbContext`; `FluentCud` chains into it. Scoped DI owns disposal.
+- **Don't** dispose casually: `BaseCud.DisposeAsync` disposes only its own
+  transaction, never the injected `DbContext` (scoped DI owns the context);
+  `FluentCud` chains into it.
 - **Don't** dispatch the same logical event via both `BeforeSaveChanges` and fluent
   `DispatchEvent` — that double-dispatches.
 - **Don't** mutate `Id` after persistence or add events to `EntityId`/`ValueObject<T>`
@@ -192,9 +197,5 @@ Skills live in `.agents/skills/<name>/SKILL.md`:
 
 ## Open questions
 
-- Which README is canonical — repo-root or `DDD.BaseModels/README.md`? They differ
-  (root uses `DispatchEvent(condition, true: …, false: …)` named args that don't match
-  `IFluentCudOperation`'s parameter names).
 - Is bare `dotnet format` expected to pass, or left to the IDE? It fails on `main`.
-- Centralize EF versions (CPM) or is inline 8.0.19 per project intentional?
 - Should `Newtonsoft.Json` in `DtoTest.cs` become a direct test reference?

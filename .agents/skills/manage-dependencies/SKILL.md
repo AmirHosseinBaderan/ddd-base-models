@@ -1,14 +1,14 @@
 ---
 name: manage-dependencies
-description: Adds, updates, or removes NuGet packages under this repo's no-CPM model (inline Version in each csproj, EF Core pinned in both projects). Use when touching PackageReference entries, bumping EF Core or xUnit, or bumping the DDD.BaseModels package Version.
+description: Adds, updates, or removes NuGet packages under Central Package Management (versions in Directory.Packages.props, no Version= in csproj files). Use when touching PackageReference/PackageVersion entries, bumping EF Core or xUnit, or bumping the DDD.BaseModels package Version.
 ---
 
 # Manage Dependencies
 
-There is **no Central Package Management and no lock file**: no
-`Directory.Packages.props`, no `packages.lock.json`, no `nuget.config` in the repo.
-Every `PackageReference` carries `Version=` inline in its own `.csproj`. Do not
-introduce a central version file — versions live only in the two `.csproj` files:
+Central Package Management is **on**: `DDD.BaseModels/Directory.Packages.props` holds
+every `PackageVersion`; `.csproj` files carry bare `PackageReference` elements with no
+`Version=`. `DDD.BaseModels/nuget.config` pins restore to nuget.org. Versions live only in
+the central file:
 
 - `DDD.BaseModels/Src/DDD.BaseModels/DDD.BaseModels.csproj` — library (package v1.8.0)
 - `DDD.BaseModels/Src/Test/Test.csproj` — tests
@@ -17,28 +17,30 @@ introduce a central version file — versions live only in the two `.csproj` fil
 
 | Package | Project | Version |
 |---|---|---|
-| `Microsoft.EntityFrameworkCore` | library | 8.0.19 |
+| `Microsoft.EntityFrameworkCore` (+ `.Relational`) | library | 8.0.19 |
+| `Microsoft.SourceLink.GitHub` | library (build-time) | 8.0.0 |
 | `Microsoft.EntityFrameworkCore.Sqlite` | tests | 8.0.19 |
 | `Microsoft.NET.Test.Sdk` | tests | 17.12.0 |
 | `xunit` / `xunit.runner.visualstudio` | tests | 2.9.2 / 2.8.2 |
 | `coverlet.collector` | tests | 6.0.2 |
 
-EF Core rule: the library pins `Microsoft.EntityFrameworkCore` and tests pin
-`Microsoft.EntityFrameworkCore.Sqlite` at the **same** version. Bump them together
-in one change, or the test provider and library core can drift apart.
+EF Core rule: bump the `Microsoft.EntityFrameworkCore` and
+`Microsoft.EntityFrameworkCore.Sqlite` entries together in
+`Directory.Packages.props`, or the test provider and library core can drift apart.
 
 ## 2. Add a package
 
 1. Decide the owning project: production code → library `.csproj`; test-only →
    `Test.csproj`. Never add a test package to the library or vice versa.
-2. Add with an explicit version, e.g. edit the csproj:
+2. Add a `PackageVersion` entry in `Directory.Packages.props` and a bare
+   `PackageReference` (no `Version=`) in the owning `.csproj`:
 
    ```xml
-   <PackageReference Include="Some.Package" Version="1.2.3" />
+   <!-- Directory.Packages.props -->
+   <PackageVersion Include="Some.Package" Version="1.2.3" />
+   <!-- owning .csproj -->
+   <PackageReference Include="Some.Package" />
    ```
-
-   (`dotnet add <csproj> package Some.Package --version 1.2.3` does the same edit —
-   then inspect the resulting diff; keep the tab indentation used in the library csproj.)
 3. Check what it pulls in transitively. The library ships as a NuGet package
    (`GeneratePackageOnBuild` = `True`), so every direct library dependency becomes
    a consumer dependency — prefer abstractions (`Microsoft.Extensions.*.Abstractions`
@@ -49,8 +51,8 @@ in one change, or the test provider and library core can drift apart.
 
 ## 3. Update a package
 
-1. Edit `Version=` in the owning `.csproj` (and its pair, for EF Core).
-2. For EF Core bumps: bump `8.0.19` → new version in **both** csproj files in the
+1. Edit the `PackageVersion` entry in `Directory.Packages.props` (and its pair, for EF Core).
+2. For EF Core bumps: bump `8.0.19` → new version in **both** central entries in the
    same commit. Watch for provider behavior changes (transactions, conventions)
    and re-run the full suite — `BaseCudTests`, `FluentCudTests`, `QueryTests` are
    the canaries. SQLite in-memory supports real transactions, so tx tests are meaningful.
@@ -70,11 +72,10 @@ consumer depended on it (especially in the library, where consumers inherit it).
 ## 5. Bump the library package version
 
 Any public-API change (new interface member, new public type) → bump `<Version>`
-in `Src/DDD.BaseModels/DDD.BaseModels.csproj` (currently `1.8.0`) in the same
-change, and update the README class reference. Builds then produce the new
-`.nupkg` via `GeneratePackageOnBuild`. Test-only changes and internal refactors
-don't need a bump. Do not edit the version anywhere else — there is no other
-place it lives (README text mentioning v1.7.0 is stale prose, not a version source).
+in `Src/DDD.BaseModels/DDD.BaseModels.csproj` (currently `1.10.0`) in the same
+change, update the README header/version references, and add a `CHANGELOG.md`
+entry. Builds then produce the new `.nupkg` via `GeneratePackageOnBuild`.
+Test-only changes and internal refactors don't need a bump.
 
 ## 6. Verify
 
@@ -88,8 +89,8 @@ dotnet test DDD.BaseModels.sln
 
 ## Checklist
 
-- [ ] Package added/updated in the correct `.csproj` only, explicit `Version=`
+- [ ] `PackageVersion` edited centrally; owning `.csproj` has a bare `PackageReference` (no `Version=`)
 - [ ] EF Core pair bumped together (library + Sqlite) when applicable
 - [ ] Transitive surface checked; nothing transitively-only relied upon in new code
 - [ ] Library `<Version>` bumped for public-API changes; README updated if needed
-- [ ] Restore/build/full test suite green; no lock file or central props introduced
+- [ ] Restore/build/full test suite green; no `Version=` on any `PackageReference`
