@@ -130,6 +130,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
 
     public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
     {
+        // EF Core skips the token check when nothing is pending, so honor
+        // cancellation explicitly even for a no-op save.
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (!_autoSave)
             return true;
 
@@ -139,6 +143,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             // save writes zero rows and must still report success.
             await context.SaveChangesAsync(cancellationToken);
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -163,6 +171,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
 
             _autoSave = true;
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -257,6 +269,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             await set.AddAsync(entity, cancellationToken);
             return await SaveAsync(cancellationToken);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Exception in InsertAsync item");
@@ -271,6 +287,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         {
             await set.AddRangeAsync(entities, cancellationToken);
             return await SaveAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -288,6 +308,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             set.Update(entity);
             return await SaveAsync(cancellationToken);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Exception in UpdateAsync item");
@@ -302,6 +326,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         {
             set.UpdateRange(entities);
             return await SaveAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -323,6 +351,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
                 set.Remove(entity);
             return await SaveAsync(cancellationToken);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Exception in DeleteAsync item");
@@ -337,6 +369,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         {
             set.RemoveRange(entities);
             return await SaveAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {

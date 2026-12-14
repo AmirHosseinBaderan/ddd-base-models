@@ -225,4 +225,21 @@ public class FluentCudTests
         Assert.Equal("done", result);
         Assert.Equal(1, await fixture.Context.Samples.CountAsync());
     }
+
+    // Regression (Phase 0 bug 2): cancellation propagates through the
+    // fluent wrapper and success-only dispatchers do not fire.
+    [Fact]
+    public async Task AddAsync_CancelledToken_ThrowsAndDoesNotDispatch()
+    {
+        SampleEventHandler.Reset();
+        await using var fixture = new FluentFixture();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await fixture.Fluent.AddAsync(new Sample { Name = "a" }, cts.Token)
+                .DispatchEvent(() => new SampleEvent()));
+
+        Assert.Equal(0, SampleEventHandler.CallCount);
+    }
 }

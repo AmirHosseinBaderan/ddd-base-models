@@ -21,6 +21,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Cancellation is no longer swallowed by bool CUD operations: every
+  `catch (Exception)` path in `BaseCud` (insert/update/delete/save/commit)
+  rethrows `OperationCanceledException`. Previously a cancelled call was
+  logged and reported as `false`, indistinguishable from a database
+  failure. `SaveAsync` also checks the token explicitly, because EF Core
+  skips the check when nothing is pending.
 - `SaveAsync` and `CommitAsync` now return `true` when the save succeeds
   with zero rows written (previously `false` via a `> 0` comparison). An
   empty transaction commits and returns `true`, and

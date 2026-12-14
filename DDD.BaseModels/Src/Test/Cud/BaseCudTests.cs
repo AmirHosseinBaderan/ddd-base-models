@@ -496,4 +496,55 @@ public class BaseCudTests
         Assert.True(ok);
         Assert.Equal(0, await db.Context.Samples.CountAsync());
     }
+
+    // Regression (Phase 0 bug 2): cancellation must propagate, not be
+    // swallowed by the catch-all bool paths and reported as false.
+    private static CancellationToken CancelledToken()
+    {
+        var cts = new CancellationTokenSource();
+        cts.Cancel();
+        return cts.Token;
+    }
+
+    [Fact]
+    public async Task InsertAsync_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.InsertAsync(new Sample { Name = "a" }, CancelledToken()));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.UpdateAsync(new Sample { Name = "a" }, CancelledToken()));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+        var entity = new Sample { Name = "a" };
+        await cud.InsertAsync(entity);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.DeleteAsync(entity, CancelledToken()));
+    }
+
+    [Fact]
+    public async Task SaveAsync_CancelledToken_ThrowsOperationCanceled()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.SaveAsync(CancelledToken()));
+    }
 }
