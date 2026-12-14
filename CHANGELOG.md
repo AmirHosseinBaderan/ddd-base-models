@@ -21,6 +21,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `CommitAsync` failure handling no longer masks the original error:
+  rollback now runs with `CancellationToken.None` through the protected
+  `TryRollbackAsync` helper in both the cancellation and failure paths,
+  and `RollbackAsync` always disposes the transaction and clears state
+  (even when the rollback itself throws).
 - `BaseCud.DisposeAsync` (and therefore `FluentCud.DisposeAsync`, which
   chains into it) no longer disposes the injected `DbContext`. A service
   must never dispose a context it did not create; the DI scope owns the

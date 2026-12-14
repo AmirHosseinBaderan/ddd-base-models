@@ -161,6 +161,9 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
     {
         try
         {
+            // EF Core may skip the token check when nothing is pending and no
+            // transaction commit is attempted, so honor cancellation explicitly.
+            cancellationToken.ThrowIfCancellationRequested();
             // Same rule as SaveAsync: an empty but successful transaction
             // (0 rows written) commits and returns true.
             await context.SaveChangesAsync(cancellationToken);
@@ -176,28 +179,41 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         }
         catch (OperationCanceledException)
         {
+            // Roll back with a fresh token: the caller's token is already
+            // cancelled and must not be allowed to mask the original error.
+            await TryRollbackAsync();
             throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Exception in CommitAsync");
-            await RollbackAsync(cancellationToken);
+            await TryRollbackAsync();
             return false;
         }
     }
 
     public async Task RollbackAsync(CancellationToken cancellationToken = default)
     {
-        if (_transaction is not null)
-        {
-            await _transaction.RollbackAsync(cancellationToken);
-            await _transaction.DisposeAsync();
-            _transaction = null;
-        }
+        var transaction = _transaction;
+        _transaction = null;
 
-        // Detach tracked entities so rolled-back changes are not flushed by a later save.
-        context.ChangeTracker.Clear();
-        _autoSave = true;
+        try
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(cancellationToken);
+        }
+        finally
+        {
+            // Always leave clean state behind, even when the rollback itself
+            // throws (e.g. the caller's token was cancelled): dispose the
+            // transaction and detach tracked entities so rolled-back changes
+            // are not flushed by a later save.
+            if (transaction is not null)
+                await transaction.DisposeAsync();
+
+            context.ChangeTracker.Clear();
+            _autoSave = true;
+        }
     }
 
     public Task<bool> UpdateAsync(TEntity entity, CancellationToken cancellationToken = default)

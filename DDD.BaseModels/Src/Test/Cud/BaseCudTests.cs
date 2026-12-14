@@ -506,6 +506,62 @@ public class BaseCudTests
         return cts.Token;
     }
 
+    // Regression (Phase 0 bug 4): a failed commit must roll back with
+    // CancellationToken.None (never the possibly-cancelled caller token),
+    // must not let a rollback failure mask the original error, and must
+    // leave no transaction open.
+    [Fact]
+    public async Task CommitAsync_CancelledToken_RollsBackAndRethrowsOriginal()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.CommitAsync(CancelledToken()));
+
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task CommitAsync_SaveFailure_RollsBackAndReturnsFalse()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+        var entity = new Sample { Name = "a", Value = 1 };
+
+        await cud.BeginTransactionAsync();
+        // Name is a required column: staging a null name makes the
+        // commit-time SaveChanges fail inside the transaction.
+        entity.Name = null!;
+        await cud.InsertAsync(entity);
+
+        var committed = await cud.CommitAsync();
+
+        Assert.False(committed);
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task RollbackAsync_CancelledToken_StillClearsTransactionState()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await cud.RollbackAsync(CancelledToken()));
+
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
     [Fact]
     public async Task InsertAsync_CancelledToken_ThrowsOperationCanceled()
     {
