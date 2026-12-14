@@ -31,7 +31,20 @@ public sealed class FailOnceExecutionStrategy : IExecutionStrategy
     public TResult Execute<TState, TResult>(TState state,
         Func<DbContext, TState, TResult> operation,
         Func<DbContext, TState, ExecutionResult<TResult>>? verifySucceeded)
-        => throw new NotSupportedException("Sync path not used by the runner tests.");
+    {
+        // EF 10 routes EnsureCreated DDL through the sync strategy path.
+        OperationCalls++;
+        try
+        {
+            return operation(null!, state);
+        }
+        catch (TestTransientException) when (!_retried)
+        {
+            _retried = true;
+            OperationCalls++;
+            return operation(null!, state);
+        }
+    }
 
     private bool _retried;
 
