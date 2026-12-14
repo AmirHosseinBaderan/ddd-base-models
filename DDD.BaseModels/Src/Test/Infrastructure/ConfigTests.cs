@@ -92,4 +92,60 @@ public class ConfigTests
 
         Assert.Equal(0, SampleEventHandler.CallCount);
     }
+    [Fact]
+    public void AddDddBase_RegistersDispatcherAndTimeProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddDddBase();
+
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IDomainEventDispatcher)
+            && d.ImplementationType == typeof(DomainEventDispatcher)
+            && d.Lifetime == ServiceLifetime.Singleton);
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(TimeProvider)
+            && d.Lifetime == ServiceLifetime.Singleton);
+    }
+
+    [Fact]
+    public void AddDddBase_IsIdempotent_WhenCalledTwice()
+    {
+        var services = new ServiceCollection();
+        services.AddDddBase(o => o.ScanAssemblies(typeof(SampleEventHandler).Assembly));
+        services.AddDddBase(o => o.ScanAssemblies(typeof(SampleEventHandler).Assembly));
+
+        Assert.Single(services, d => d.ServiceType == typeof(IDomainEventDispatcher));
+        Assert.Single(services, d => d.ServiceType == typeof(TimeProvider));
+        Assert.Single(services, d =>
+            d.ServiceType == typeof(IDomainEventHandler<SampleEvent>)
+            && d.ImplementationType == typeof(SampleEventHandler));
+    }
+
+    [Fact]
+    public void AddDddBase_ScanAssemblies_RegistersHandlersScoped()
+    {
+        var services = new ServiceCollection();
+        services.AddDddBase(o => o.ScanAssemblies(typeof(SampleEventHandler).Assembly));
+
+        Assert.Contains(services, d =>
+            d.ServiceType == typeof(IDomainEventHandler<SampleEvent>)
+            && d.ImplementationType == typeof(SampleEventHandler)
+            && d.Lifetime == ServiceLifetime.Scoped);
+    }
+
+    [Fact]
+    public async Task AddDddBase_ResolvesDispatcher_DispatchWithoutHandlersIsNoOp()
+    {
+        SampleEventHandler.Reset();
+        var services = new ServiceCollection();
+        services.AddDddBase(o => o.ScanAssemblies(typeof(DomainEventDispatcher).Assembly));
+
+        await using var provider = services.BuildServiceProvider();
+        var dispatcher = provider.GetRequiredService<IDomainEventDispatcher>();
+
+        await dispatcher.DispatchAsync(new List<IDomainEvent> { new SampleEvent() }, CancellationToken.None);
+
+        Assert.Equal(0, SampleEventHandler.CallCount);
+    }
+
 }

@@ -74,6 +74,30 @@ public class DomainEventTests
             await db.DisposeAsync();
         }
     }
+
+    [Fact]
+    public void DomainEventDispatchException_CarriesShape()
+    {
+        var undelivered = new List<IDomainEvent> { new SampleEvent(), new SampleEvent() };
+        var inner = new InvalidOperationException("handler boom");
+
+        var exception = new DomainEventDispatchException(undelivered, inner);
+
+        Assert.True(exception.Committed);
+        Assert.Same(undelivered, exception.UndeliveredEvents);
+        Assert.Same(inner, exception.InnerException);
+        Assert.False(string.IsNullOrWhiteSpace(exception.Message));
+    }
+
+    [Fact]
+    public void DomainEventDispatchException_NullArguments_Throw()
+    {
+        var inner = new InvalidOperationException("boom");
+        Assert.Throws<ArgumentNullException>(() =>
+            new DomainEventDispatchException(null!, inner));
+        Assert.Throws<ArgumentNullException>(() =>
+            new DomainEventDispatchException(new List<IDomainEvent>(), null!));
+    }
 }
 
 /// <summary>Handler that always fails, to prove events survive a throwing dispatch.

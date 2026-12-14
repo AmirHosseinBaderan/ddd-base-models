@@ -29,13 +29,14 @@ folder `DDD.BaseModels/` containing the solution. Do not "fix" the nesting unask
 | Path | Layer | Responsibility |
 |---|---|---|
 | `DDD.BaseModels/DDD.BaseModels.sln` | — | Solution: library + test projects |
-| `…/Src/DDD.BaseModels/Models/` | Domain | `BaseEntity`, `EntityId`, `ValueObject<T>`, `IAggregateRoot`, `AggregateRootBase`, `IDomainEvent` |
+| `…/Src/DDD.BaseModels/Models/` | Domain | `BaseEntity`, `EntityId`, `ValueObject<T>`, `IAggregateRoot`, `AggregateRootBase`, `IDomainEvent`, `Result`/`Error`, optional contracts (`IAuditable`/`ISoftDeletable`/`IHasConcurrencyToken`) |
+| `…/Src/DDD.BaseModels/Application/` | Application | `IUnitOfWork`, `ITransactionRunner`/`TransactionOptions`, `IRepository<T>`, `ICrudService<T>` (interfaces only until Phase 2) |
 | `…/Src/DDD.BaseModels/Event/` | Events | `IDomainEventHandler<T>`, `IDomainEventDispatcher`, `DomainEventDispatcher`, `PipelineExtensions` |
 | `…/Src/DDD.BaseModels/Service/Base/` | CUD + query | `IBaseCud`/`BaseCud`, `IFluentCud`/`FluentCud`/`FluentCudOperation`, `QueryExtension` |
 | `…/Src/DDD.BaseModels/Service/Specification/` | Query | `ISpecification<T>`, `BaseSpecification<T>`, `SpecificationEvaluator` |
 | `…/Src/DDD.BaseModels/Service/Pagination/` | Query | `PaginationResult<TResult>`, `PaginationExtension` |
 | `…/Src/DDD.BaseModels/Service/Dto/` | DTO | `DtoBuilder<T>`, `DtoFactory`, `DtoProfile<T>`, `DtoProfileRegistry`, `TypeBuilderExtensions` |
-| `…/Src/DDD.BaseModels/Config.cs` / `Usings.cs` | Wiring | `DddConfig.AddDDDBaseServices()` / `ConfigDDDEvents(assembly)`; global usings (EF Core, `System.Linq.Expressions`) |
+| `…/Src/DDD.BaseModels/Config.cs` / `Usings.cs` | Wiring | `DddConfig.AddDDDBaseServices()` / `ConfigDDDEvents(assembly)` / `AddDddBase(options)`; global usings (EF Core, `System.Linq.Expressions`) |
 | `DDD.BaseModels/Src/Test/` | Tests | xUnit project mirroring library areas: `Cud/`, `Domain/`, `Dto/`, `Events/`, `Query/`, `Infrastructure/` |
 
 Dependency rule: `Test` → `DDD.BaseModels` (one `ProjectReference`), never the reverse.
@@ -71,7 +72,9 @@ dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~Test.Cud"
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~BaseCudTests.InsertAsync_Single"
 ```
 
-- All tests: 91 passed on clean `main` (post Phase 0). Filter syntax is VSTest `FullyQualifiedName~<substring>`.
+<- All tests: 111 passed per TFM (`net8.0` and `net10.0`) on clean merged
+  `main`/`release/1.x` (Phase 1). Filter syntax is VSTest
+  `FullyQualifiedName~<substring>`; add `-f net8.0` to test one TFM.
 - **No run command** — class library; `dotnet run` will fail.
 - `dotnet format DDD.BaseModels.sln --verify-no-changes` currently **fails** on
   unmodified `main` (pre-existing whitespace in `Service/Base/QueryExtension.cs` and

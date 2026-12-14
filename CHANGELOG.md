@@ -6,6 +6,33 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Phase 1 application abstractions (interfaces only; EF implementations land
+  in Phase 2): `Result`/`Result<T>` and `Error`/`ErrorKind` in
+  `DDD.BaseModels.Models` terms (`Result.cs`), `IUnitOfWork` (with
+  `DispatchPendingEventsAsync`), `ITransactionRunner` + `TransactionOptions`,
+  write-side `IRepository<TAggregate>`, and `ICrudService<TEntity>` under
+  `DDD.BaseModels.Application`; optional contracts `IAuditable`,
+  `ISoftDeletable`, `IHasConcurrencyToken`; and `DomainEventDispatchException`
+  for post-commit handler failures (`Committed` always true, carries the
+  undelivered events). All new public members carry full XML docs stating the
+  transaction/event rules from the refactor proposal.
+- `DddConfig.AddDddBase(options)` registration helper with
+  `DddBaseOptions.ScanAssemblies(...)`, idempotent via `TryAdd`
+  (singleton dispatcher + `TimeProvider`, scoped scanned handlers).
+  Existing `AddDDDBaseServices`/`ConfigDDDEvents` are unchanged.
+- EF Core central versions are now per target framework: `net8.0` stays on
+  EF Core 8.0.19, `net10.0` uses EF Core 10.0.16. The test project
+  multi-targets `net8.0;net10.0`, so `dotnet test` runs the suite on both.
+
+### Changed
+
+- Correction: 1.10.0 was never published (not on nuget.org), so the
+  `EntityId.Value` init-only change in its notes below is reverted on the
+  1.x line — `Value` is a normal setter again here. Init-only is deferred
+  to the 2.0 line only.
+
 ## [1.10.0] - 2026-12-14
 
 ### Added
