@@ -21,6 +21,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `SaveAsync` and `CommitAsync` now return `true` when the save succeeds
+  with zero rows written (previously `false` via a `> 0` comparison). An
+  empty transaction commits and returns `true`, and
+  `ExecuteInTransactionAsync<TResult>` no longer throws
+  `InvalidOperationException` for it. Success now means "no exception".
+  Deleting a non-existent id therefore also returns `true`.
 - The two READMEs (repo root and `DDD.BaseModels/`) are merged into the
   repo-root `README.md`; the nested copy is removed and its correct
   `DispatchEvent(condition, whenTrue, whenFalse)` example is kept.

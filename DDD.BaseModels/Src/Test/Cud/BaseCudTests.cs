@@ -435,4 +435,65 @@ public class BaseCudTests
         Assert.Equal(1, await db.Context.Samples.CountAsync());
         Assert.Equal("real", (await db.Context.Samples.SingleAsync()).Name);
     }
+
+    // Regression (Phase 0 bug 1): success means "no exception", not "rows > 0".
+    // A save/commit with zero pending changes must return true.
+    [Fact]
+    public async Task SaveAsync_NoPendingChanges_ReturnsTrue()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+        await cud.InsertAsync(new Sample { Name = "a", Value = 1 });
+
+        // Nothing pending: SaveChangesAsync writes 0 rows but does not fail.
+        var ok = await cud.SaveAsync();
+
+        Assert.True(ok);
+    }
+
+    [Fact]
+    public async Task CommitAsync_EmptyTransaction_ReturnsTrue()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        await cud.BeginTransactionAsync();
+        var committed = await cud.CommitAsync();
+
+        Assert.True(committed);
+        Assert.False(cud.IsInTransaction);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_Generic_EmptyWork_ReturnsResult()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        // Previously threw InvalidOperationException: the empty commit
+        // returned false (0 rows) and was treated as a commit failure.
+        var result = await cud.ExecuteInTransactionAsync(async () =>
+        {
+            await Task.Yield();
+            return "done";
+        });
+
+        Assert.Equal("done", result);
+        Assert.False(cud.IsInTransaction);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_MissingId_ReturnsTrue()
+    {
+        await using var db = DbHelper.CreateDb();
+        var cud = CreateCud(db);
+
+        // Deleting a non-existent id writes 0 rows but does not fail:
+        // under the corrected semantics success means "no exception".
+        var ok = await cud.DeleteAsync(EntityId.CreateUniqueId());
+
+        Assert.True(ok);
+        Assert.Equal(0, await db.Context.Samples.CountAsync());
+    }
 }

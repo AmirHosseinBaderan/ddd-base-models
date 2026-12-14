@@ -135,7 +135,10 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
 
         try
         {
-            return await context.SaveChangesAsync(cancellationToken) > 0;
+            // Success means "no exception", not "rows > 0": an unchanged
+            // save writes zero rows and must still report success.
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (Exception ex)
         {
@@ -148,7 +151,9 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
     {
         try
         {
-            var saved = await context.SaveChangesAsync(cancellationToken) > 0;
+            // Same rule as SaveAsync: an empty but successful transaction
+            // (0 rows written) commits and returns true.
+            await context.SaveChangesAsync(cancellationToken);
             if (_transaction is not null)
             {
                 await _transaction.CommitAsync(cancellationToken);
@@ -157,7 +162,7 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
             }
 
             _autoSave = true;
-            return saved;
+            return true;
         }
         catch (Exception ex)
         {
