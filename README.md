@@ -110,6 +110,12 @@ Rules worth knowing:
   `DeleteAndSaveAsync`); rich aggregates use `IRepository<T>` + `IUnitOfWork`, or
   `ITransactionRunner` when a transaction boundary is needed.
 - Custom `TimeProvider`: register it **before** `AddDddBase()` (which try-adds the system clock).
+- Calling `DbContext.SaveChangesAsync` directly bypasses `EfUnitOfWork`: pending events are not
+  dispatched until a later save through the unit of work.
+- Events raised by handlers during dispatch are enqueued for the next pass (own-context aggregates
+  only — handlers have their own DbContext in their fresh scope), never dispatched in the same pass.
+- Mixing legacy `IBaseCud` (§5) and the unit of work in one scope is allowed but discouraged: two
+  event-timing mechanisms over one shared change tracker.
 
 ## 3. Domain Model
 

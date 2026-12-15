@@ -13,11 +13,15 @@ namespace DDD.BaseModels.Application;
 /// or commit fails, the snapshot is discarded and aggregates keep their
 /// events. After a successful dispatch point, each delivered event is
 /// removed from its aggregate and from the queue; events raised by handlers
-/// during a dispatch pass wait for the next save or
+/// during a dispatch pass are enqueued at pass end (aggregates tracked by
+/// this unit of work's own context only — handlers run in a fresh scope with
+/// their own DbContext) and wait for the next save or
 /// <see cref="DispatchPendingEventsAsync"/>. A handler failure after a
 /// successful commit/save surfaces as <see cref="DomainEventDispatchException"/>
 /// (data committed, side effects failed) — see that type for the no-delivery-
-/// guarantee contract.</para></summary>
+/// guarantee contract. Calling the DbContext's own SaveChangesAsync directly
+/// bypasses this unit of work: pending events are not dispatched until a
+/// later save through this interface.</para></summary>
 public interface IUnitOfWork
 {
     /// <summary>Saves pending changes. Inside an active transaction this
