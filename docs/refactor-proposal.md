@@ -248,6 +248,11 @@ public sealed record TransactionOptions
 ///     null), run the work directly — no execution strategy, no commit or
 ///     rollback ownership, and never any event dispatch: the outermost
 ///     owner's commit (or a later non-transactional save) is the dispatch point.
+///     In join mode the runner neither rolls back nor clears the tracker on a
+///     failed Result or exception: the failed Result is returned to the outer
+///     owner and exceptions propagate untouched; rollback/tracker decisions
+///     belong to the outermost owner (rule (e) applies only to runner-owned
+///     transactions).
 /// (b) Otherwise the whole unit — begin transaction, work,
 ///     SaveChangesAsync, commit — runs inside ONE
 ///     context.Database.CreateExecutionStrategy().ExecuteAsync(...) call, so
@@ -403,8 +408,12 @@ Proposed single mechanism:
     true because the queue is filled only after a successful save or
     commit), and it is a no-op while a transaction is active.
   - Events raised by handlers during a dispatch pass are **not** dispatched
-    in the same pass; they stay pending for the next save or
-    `DispatchPendingEventsAsync` call.
+    in the same pass. At pass end they are enqueued (for aggregates tracked
+    by the unit of work's own context) and dispatched on the next drain or
+    save. Only aggregates tracked by this unit of work's context are seen:
+    handlers run in a fresh scope with their own `DbContext`, so events a
+    handler raises on *its own* aggregates belong to that scope's unit of
+    work, not this queue.
 - Failure honesty (documented on the interfaces, no delivery guarantee):
   if a handler throws after commit, the commit stands (it is durable), the
   exception propagates to the caller of `SaveChangesAsync`/`ExecuteAsync`,
@@ -441,7 +450,11 @@ Proposed single mechanism:
   with their own `DbContext` and transaction (they must not reuse the
   committing scope's context — the dispatcher always resolves handlers from
   a fresh scope); aggregates must be loaded inside the runner delegate;
-  retry may re-run the whole delegate, so work must be repeatable.
+  retry may re-run the whole delegate, so work must be repeatable. Calling
+  `DbContext.SaveChangesAsync` directly bypasses `EfUnitOfWork`, so pending
+  events are not dispatched until a later save through the unit of work.
+  Mixing the legacy `IBaseCud` and the new unit of work in one scope is
+  allowed but discouraged (two event-timing mechanisms, one shared tracker).
 - `PipelineExtensions.BeforeSaveChanges` and fluent `DispatchEvent*` get
   `[Obsolete]` attributes in Phase 3 (legacy timing kept, warning text says
   so) and are removed in 2.0. Migration: delete the fluent chain / pipeline
@@ -569,6 +582,13 @@ protected override void ConfigureConventions(ModelConfigurationBuilder configura
   `IUnitOfWork`, `ITransactionRunner`, open-generic `IRepository<>` and
   `ICrudService<>` bound to `TContext`. It registers **services only** — the
   interceptor reaches the context through `AddDddInterceptors(sp)` above.
+  Implementation note (Phase 2 ruling): Microsoft DI requires equal generic
+  arity, so the open-generic registrations use arity-1 adapters
+  (`EfRepository<>`, `EfCrudService<>`) delegating to the `TContext`-bound
+  implementations, with a `DbContext → TContext` forwarding registration.
+  Limitation: **one DDD EF context per service provider** — a second
+  `AddDddEntityFramework<TOther>()` with a different `TContext` throws
+  `InvalidOperationException` naming both contexts (Phase 3 fail-fast).
 - All registration helpers are idempotent: repeated calls do not duplicate
   registrations (`TryAdd` + descriptor checks), unlike today's helpers.
 
@@ -668,6 +688,11 @@ Phases 4–6 happen on `main` (`2.0.0-preview.*` → `2.0.0`).
   suite (91 tests at 1.10.0, growing) is the protection that their behavior
   is unchanged. No internal-usage migration is required by this phase.
 - **Phase 4 — split projects + DX (`2.0` branch, previews).**
+  Acceptance criteria include re-verifying the EF8/EF10 common API subset
+  (interceptor signatures — `InterceptionResult<int>`; convention interfaces —
+  `IPropertyAddedConvention`/`IModelInitializedConvention`; conversion
+  configuration APIs — plural-builder `HaveConversion<T>`) on both EF lines
+  after any version bump, with the full suite green per TFM.
   Create `DDD.BaseModels.EntityFrameworkCore`; move EF types there keeping
   namespaces (§1.2); core drops its EF reference (CI greps for
   `Microsoft.EntityFrameworkCore` under core sources = 0 hits);
@@ -716,6 +741,10 @@ in-memory, sequential execution, `SampleEventHandler.Reset()` discipline.
   clear (a later save must not resurrect rolled-back changes — the
   Phase 0 `RollbackAsync` regression); join existing transaction (inner work
   does not commit and does not dispatch); empty transaction succeeds;
+  isolation-level option is accepted inside a transaction (EF's SQLite
+  transaction exposes no IsolationLevel getter, so passthrough to
+  `BeginTransactionAsync(isolation, ct)` is verified by code inspection,
+  not asserted at runtime);
   cancellation propagates through runner/UoW/crud and rolls back;
   concurrency conflict → `ErrorKind.Conflict` via crud service (and a
   plain `DbUpdateException` propagates, not mapped); soft-delete conversion
@@ -732,10 +761,13 @@ in-memory, sequential execution, `SampleEventHandler.Reset()` discipline.
   `DispatchPendingEventsAsync` in the same scope drains them;
   execution-strategy path — SQLite has no
   retrying strategy by default, so assert with a counting/failing-once
-  wrapper strategy that the runner routes begin+work+save+commit through
-  one `ExecuteAsync`, clears the `ChangeTracker` before the retry, and
-  persists exactly once when the work re-creates its aggregate inside the
-  delegate.
+  strategy installed by replacing `IExecutionStrategyFactory` (replacing the
+  `IExecutionStrategy` service alone has no effect on
+  `CreateExecutionStrategy()`; the test double must also implement the sync
+  `Execute` path, which EF 10 routes `EnsureCreated` DDL through) that the
+  runner routes begin+work+save+commit through one `ExecuteAsync`, clears
+  the `ChangeTracker` before the retry, and persists exactly once when the
+  work re-creates its aggregate inside the delegate.
 - **Phase 3 attribute regression:** no new implementations — the full
   pre-existing suite (91 tests at 1.10.0 plus Phase 1–2 additions) must pass
   unchanged with the `[Obsolete]` attributes in place; that green run is
