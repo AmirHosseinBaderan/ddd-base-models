@@ -125,7 +125,7 @@ release. Integration between the branches is by merge only (above).
 
 - `[Obsolete("Use X instead", false)]` attributes are added in Phase 3 to the
   members in the migration table (§3) marked "obsolete", with a localized
-  `#pragma warning disable CS0618` inside the legacy implementations
+  `#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003` inside the legacy implementations
   (`BaseCud`, `FluentCud`, `PipelineExtensions`, `DddConfig` and their
   internal call sites) and a scoped `NoWarn` for the legacy test folders —
   `TreatWarningsAsErrors` is not weakened globally. Attributes only:
@@ -589,6 +589,9 @@ protected override void ConfigureConventions(ModelConfigurationBuilder configura
   Limitation: **one DDD EF context per service provider** — a second
   `AddDddEntityFramework<TOther>()` with a different `TContext` throws
   `InvalidOperationException` naming both contexts (Phase 3 fail-fast).
+  The check must not depend on implementation class names: registration
+  stores a marker singleton (e.g. `DddEfRegistration(Type ContextType)`) and
+  the fail-fast probes that marker.
 - All registration helpers are idempotent: repeated calls do not duplicate
   registrations (`TryAdd` + descriptor checks), unlike today's helpers.
 
@@ -613,40 +616,43 @@ public async Task<Result<Guid>> Handle(CreateOrder command, CancellationToken ct
 ## 3. Migration table
 
 "Today" = 1.10.0 semantics (Phase 0 applied). Phase 3 = `[Obsolete(..., false)]`
-attribute added (implementation untouched); 2.0 = removed.
+attribute added (implementation untouched); 2.0 = removed. The Status column
+distinguishes **"Obsolete (removed in 2.0)"** — the member/type is deleted in
+Phase 6 — from **"Moved (stays in 2.0)"** — the type keeps living in the EF
+adapter project from Phase 4 onward and never enters the Phase 6 deletion batch.
 
 ### 3.1 Every `Task<bool>` API
 
 | Old API | Meaning of `false` in 1.10.0 | New replacement | Status | Behavior difference |
 |---|---|---|---|---|
-| `IBaseCud.InsertAsync(entity/list)` | Exception caught + logged (cancellation propagates since Phase 0) | `ICrudService.AddAndSaveAsync` / `IRepository.Add` + `IUnitOfWork.SaveChangesAsync` | Obsolete Phase 3, removed 2.0 | Expected failures return `Result`; unexpected throw. No implicit save unless `AndSave`. |
-| `IBaseCud.UpdateAsync(entity/list)` | Same (exception → false) | `ICrudService.UpdateAndSaveAsync` (tracked) / `UpdateDetachedAndSaveAsync`; or mutate tracked + `SaveChangesAsync` | Obsolete Phase 3, removed 2.0 | Detached full-row overwrite is opt-in by name; tracked path no longer calls `Update()`. |
+| `IBaseCud.InsertAsync(entity/list)` | Exception caught + logged (cancellation propagates since Phase 0) | `ICrudService.AddAndSaveAsync` / `IRepository.Add` + `IUnitOfWork.SaveChangesAsync` | Obsolete (removed in 2.0) | Expected failures return `Result`; unexpected throw. No implicit save unless `AndSave`. |
+| `IBaseCud.UpdateAsync(entity/list)` | Same (exception → false) | `ICrudService.UpdateAndSaveAsync` (tracked) / `UpdateDetachedAndSaveAsync`; or mutate tracked + `SaveChangesAsync` | Obsolete (removed in 2.0) | Detached full-row overwrite is opt-in by name; tracked path no longer calls `Update()`. |
 | `IBaseCud.DeleteAsync(EntityId)` (Phase 0) / `(object)` | Same; missing id is also `false`→ now `true` post-Phase-0 zero-row rule (silent no-op) | `ICrudService.DeleteAndSaveAsync(EntityId)` | Obsolete Phase 3 (both), removed 2.0 | Missing id becomes `Error.NotFound` instead of silent success — visible behavior change, called out in release notes. |
-| `IBaseCud.DeleteAsync(entity/list)` | Exception → false | `IRepository.Remove` + `SaveChangesAsync`; or `ICrudService.DeleteAndSaveAsync(entity)` | Obsolete Phase 3, removed 2.0 | As above. |
-| `IBaseCud.DeleteAsync(Expression)` | Exception → false; loads entities then removes | `ICrudService.DeleteRangeAndSaveAsync` (loads) or Phase 5 `ExecuteDelete` wrappers | Obsolete Phase 3, removed 2.0 | Set-based delete only via explicitly named bulk APIs. |
-| `IBaseCud.SaveAsync()` | Exception → false; zero-row → `true` (Phase 0) | `IUnitOfWork.SaveChangesAsync` | Obsolete Phase 3, removed 2.0 | Throws instead of false; dispatches pending events only outside a transaction (inside one it saves without dispatching, §2.6). |
-| `IBaseCud.BeginTransactionAsync` (both) | `true` if joined/opened; failure throws (uncaught) | `ITransactionRunner.ExecuteAsync` | Obsolete Phase 3, removed 2.0 | No manual begin/commit pairing; join semantics preserved inside runner (rule (a), §2.2). |
-| `IBaseCud.CommitAsync()` | Exception → false (rollback attempted); zero-row → `true` (Phase 0) | runner commit-on-success | Obsolete Phase 3, removed 2.0 | Commit failure throws (runner) or returns failed `Result` when work returns one; never false-means-3-things. |
-| `IBaseCud.RollbackAsync()` | Throws only if EF rollback throws; state cleared in `finally` (Phase 0) | runner rollback-on-throw | Obsolete Phase 3, removed 2.0 | — |
-| `IBaseCud.ExecuteInTransactionAsync(Func<Task<bool>>)` | `false` = work returned false (rolled back) **or** commit failed — indistinguishable | `ITransactionRunner.ExecuteAsync(Func<…, Task<Result>>)` | Obsolete Phase 3, removed 2.0 | Work-false and commit-failure are now distinct (failed Result vs exception). |
-| `IBaseCud.ExecuteInTransactionAsync<TResult>` | Commit failure → `InvalidOperationException`; empty tx → result (Phase 0) | `ITransactionRunner.ExecuteAsync<T>` | Obsolete Phase 3, removed 2.0 | Commit failure throws the provider exception (wrapped by execution strategy), consistent with §2.2. |
-| `IFluentCud.Add/Update/Delete…` + awaited `Task<bool>` | Same bool contract via wrapped `IBaseCud` | §2.3/§2.4 equivalents | Obsolete Phase 3, removed 2.0 | Fluent chaining goes away with its event-timing hazard. |
-| `IFluentCudOperation.DispatchEvent*` | Fire after the CUD call, **before** commit; success-only except `Func<bool,…>` | Raise on aggregate; outermost runner commit (or non-transactional save) dispatches (§2.6) | Obsolete Phase 3, removed 2.0 | Events fire after commit only; cannot fire-then-rollback. |
-| `IBaseCud.IsInTransaction` | Reflects service-held tx state | `context.Database.CurrentTransaction` in EF adapter; not on core abstractions | Obsolete Phase 3, removed 2.0 | No hidden state to reflect. |
+| `IBaseCud.DeleteAsync(entity/list)` | Exception → false | `IRepository.Remove` + `SaveChangesAsync`; or `ICrudService.DeleteAndSaveAsync(entity)` | Obsolete (removed in 2.0) | As above. |
+| `IBaseCud.DeleteAsync(Expression)` | Exception → false; loads entities then removes | `ICrudService.DeleteRangeAndSaveAsync` (loads) or Phase 5 `ExecuteDelete` wrappers | Obsolete (removed in 2.0) | Set-based delete only via explicitly named bulk APIs. |
+| `IBaseCud.SaveAsync()` | Exception → false; zero-row → `true` (Phase 0) | `IUnitOfWork.SaveChangesAsync` | Obsolete (removed in 2.0) | Throws instead of false; dispatches pending events only outside a transaction (inside one it saves without dispatching, §2.6). |
+| `IBaseCud.BeginTransactionAsync` (both) | `true` if joined/opened; failure throws (uncaught) | `ITransactionRunner.ExecuteAsync` | Obsolete (removed in 2.0) | No manual begin/commit pairing; join semantics preserved inside runner (rule (a), §2.2). |
+| `IBaseCud.CommitAsync()` | Exception → false (rollback attempted); zero-row → `true` (Phase 0) | runner commit-on-success | Obsolete (removed in 2.0) | Commit failure throws (runner) or returns failed `Result` when work returns one; never false-means-3-things. |
+| `IBaseCud.RollbackAsync()` | Throws only if EF rollback throws; state cleared in `finally` (Phase 0) | runner rollback-on-throw | Obsolete (removed in 2.0) | — |
+| `IBaseCud.ExecuteInTransactionAsync(Func<Task<bool>>)` | `false` = work returned false (rolled back) **or** commit failed — indistinguishable | `ITransactionRunner.ExecuteAsync(Func<…, Task<Result>>)` | Obsolete (removed in 2.0) | Work-false and commit-failure are now distinct (failed Result vs exception). |
+| `IBaseCud.ExecuteInTransactionAsync<TResult>` | Commit failure → `InvalidOperationException`; empty tx → result (Phase 0) | `ITransactionRunner.ExecuteAsync<T>` | Obsolete (removed in 2.0) | Commit failure throws the provider exception (wrapped by execution strategy), consistent with §2.2. |
+| `IFluentCud.Add/Update/Delete…` + awaited `Task<bool>` | Same bool contract via wrapped `IBaseCud` | §2.3/§2.4 equivalents | Obsolete (removed in 2.0) | Fluent chaining goes away with its event-timing hazard. |
+| `IFluentCudOperation.DispatchEvent*` | Fire after the CUD call, **before** commit; success-only except `Func<bool,…>` | Raise on aggregate; outermost runner commit (or non-transactional save) dispatches (§2.6) | Obsolete (removed in 2.0) | Events fire after commit only; cannot fire-then-rollback. |
+| `IBaseCud.IsInTransaction` | Reflects service-held tx state | `context.Database.CurrentTransaction` in EF adapter; not on core abstractions | Obsolete (removed in 2.0) | No hidden state to reflect. |
 
 ### 3.2 Non-bool members
 
 | Old member | New replacement | Status | Behavior difference |
 |---|---|---|---|
-| Callback `InsertAsync<TResult>(exist…)` / `UpdateAsync<TResult>(id…)` (all 4 + Phase 0 `EntityId` variants) | Plain code per §2.5 (query → `Result` → add/update → save) | Obsolete Phase 3, removed 2.0 | Exceptions already propagated in 1.10; no change until removal. |
-| `object id` overloads (`DeleteAsync`, callback `UpdateAsync`) | `EntityId` overloads (shipped Phase 0) | Obsolete Phase 3, removed 2.0 | Typed at compile time. |
-| `PipelineExtensions.BeforeSaveChanges` | UoW/runner post-commit dispatch (§2.6); `DispatchPendingEventsAsync` for retry/manual flows | Obsolete Phase 3, removed 2.0 | Dispatch after outermost commit / successful non-transactional save instead of before save; clear-after-success kept from Phase 0. |
-| `DddConfig.AddDDDBaseServices()` | `AddDddEntityFramework<TContext>()` (+ `AddDddInterceptors(sp)` on the consumer's `AddDbContext`, §2.8) | Obsolete Phase 3, removed 2.0 | Also registers UoW/runner/repository/crud; idempotent. |
-| `DddConfig.ConfigDDDEvents(assembly)` | `AddDddBase(o => o.ScanAssemblies(assembly))` | Obsolete Phase 3, removed 2.0 | Idempotent; assembly scan unchanged. |
+| Callback `InsertAsync<TResult>(exist…)` / `UpdateAsync<TResult>(id…)` (all 4 + Phase 0 `EntityId` variants) | Plain code per §2.5 (query → `Result` → add/update → save) | Obsolete (removed in 2.0) | Exceptions already propagated in 1.10; no change until removal. |
+| `object id` overloads (`DeleteAsync`, callback `UpdateAsync`) | `EntityId` overloads (shipped Phase 0) | Obsolete (removed in 2.0) | Typed at compile time. |
+| `PipelineExtensions.BeforeSaveChanges` | UoW/runner post-commit dispatch (§2.6); `DispatchPendingEventsAsync` for retry/manual flows | Obsolete (removed in 2.0) | Dispatch after outermost commit / successful non-transactional save instead of before save; clear-after-success kept from Phase 0. |
+| `DddConfig.AddDDDBaseServices()` | `AddDddEntityFramework<TContext>()` (+ `AddDddInterceptors(sp)` on the consumer's `AddDbContext`, §2.8) | Obsolete (removed in 2.0) | Also registers UoW/runner/repository/crud; idempotent. |
+| `DddConfig.ConfigDDDEvents(assembly)` | `AddDddBase(o => o.ScanAssemblies(assembly))` | Obsolete (removed in 2.0) | Idempotent; assembly scan unchanged. |
 | `EntityId.Value { get; set; }` | init-only was added in the unpublished 1.10.0 build; reverted to a setter on `release/1.x`, init-only kept for the 2.0 line only | Setter on 1.x; init-only in 2.0 | 1.10.0 was never published (not on nuget.org when checked), so no consumer break occurred; the 2.0 line re-applies init-only as part of the major bump. |
 | `BaseCud`/`FluentCud` (internal) | Deleted with the classic/fluent API in 2.0 (Phase 4 split); new EF implementations behind core interfaces | Internal; removed 2.0 | No public surface. |
-| `QueryExtension.ToPaginationAsync` | `AsyncQueryExtension.ToPaginationAsync` (EF adapter, same namespace) | Moved Phase 4 (2.0 branch) | Class rename is a 2.0 source break; `using` unchanged. |
-| `SpecificationEvaluator` | Same type/namespace in the EF adapter project | Moved Phase 4 (2.0 branch) | Consumers must reference the EF package; core-only consumers lose the evaluator (it needs EF `Include`). |
+| `QueryExtension.ToPaginationAsync` | `AsyncQueryExtension.ToPaginationAsync` (EF adapter, same namespace) | Moved (stays in 2.0) | Class rename is a 2.0 source break; `using` unchanged. |
+| `SpecificationEvaluator` | Same type/namespace in the EF adapter project | Moved (stays in 2.0) | Consumers must reference the EF package; core-only consumers lose the evaluator (it needs EF `Include`). |
 | Eight off-interface `BaseCud<…>` generic methods | — | Delete in Phase 5 (zero usages) | Reachable only via `InternalsVisibleTo`. |
 
 ---
@@ -679,7 +685,7 @@ Phases 4–6 happen on `main` (`2.0.0-preview.*` → `2.0.0`).
   except delegating dispatch to the new invoker.
 - **Phase 3 — obsolete attributes only (`release/1.x`, 1.x).**
   `[Obsolete("Use X instead", false)]` on every §3 member, with localized
-  `#pragma warning disable CS0618` in the legacy implementations
+  `#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003` in the legacy implementations
   (`BaseCud`, `FluentCud`, `PipelineExtensions`, `DddConfig`, internal call
   sites) and scoped `NoWarn` for legacy test folders; warnings-as-errors
   stays on globally. The old
@@ -701,9 +707,23 @@ Phases 4–6 happen on `main` (`2.0.0-preview.*` → `2.0.0`).
   quickstart rewrite, decision guide (mediator / service-layer / minimal
   API / worker examples), one small `samples/` app; AGENTS.md + skills
   updated for the new layout.
+  **Phase 4 acceptance criteria (all must hold, evidence reported):**
+  (i) `grep -r "Microsoft.EntityFrameworkCore" <core project dir> --include=*.cs --include=*.csproj`
+  returns 0 hits; (ii) `dotnet list DDD.BaseModels package --include-transitive`
+  (and the same for `Test`) shows no `Microsoft.EntityFrameworkCore*` package;
+  (iii) both libraries build clean on `net8.0` and `net10.0` (the EF8/EF10
+  common-subset check); (iv) the Relational scratch-removal experiment's
+  compile errors are recorded in `docs/phase4-notes.md` and the reference is
+  restored; (v) all tests pass on both TFMs in both test projects, run twice,
+  per-project counts summing to the pre-split total (no test lost or silently
+  excluded); (vi) no new warnings outside the scoped pragmas.
 - **Phase 5 — low-priority smells (§4.1, `2.0` branch), separate commits.**
 - **Phase 6 — release prep (`2.0` branch).**
-  Remove `[Obsolete]` members (§3), ship `2.0.0-preview.*` then `2.0.0`;
+  Remove `[Obsolete]` members (§3; "Moved (stays in 2.0)" rows are never in this
+  batch), delete the legacy test files' CS0618/DDDOBS pragmas with the legacy
+  tests themselves, and delete the obsolete-list part of `ObsoleteApiTests`
+  (the stays-in-2.0 reflection assertions remain — they still lock the 2.0
+  public surface); ship `2.0.0-preview.*` then `2.0.0`;
   package README verified in both nupkgs, SourceLink + symbols verified,
   CHANGELOG migration notes, full XML docs on every new public member
   (closes the CS1591 debt: remove `CS1591` from `WarningsNotAsErrors`).
