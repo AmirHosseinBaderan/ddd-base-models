@@ -50,6 +50,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   EF Core 8.0.19, `net10.0` uses EF Core 10.0.16. The test project
   multi-targets `net8.0;net10.0`, so `dotnet test` runs the suite on both.
 
+### Deprecated
+
+- Phase 3 obsolete attributes (warnings only in 1.x; removal in 2.0). Every message names its
+  replacement and points at README §12 "Migrating from IBaseCud". No implementation changed.
+  - `DDDOBS001` — `IBaseCud<,>`, `IFluentCud<,>`, `IFluentCudOperation<,>`, `CudTransactionOptions`:
+    use `IUnitOfWork` / `ITransactionRunner` / `IRepository<T>` / `ICrudService<T>` and raise events
+    on the aggregate.
+  - `DDDOBS002` — `PipelineExtensions`: use `IUnitOfWork.SaveChangesAsync` post-commit dispatch.
+  - `DDDOBS003` — `DddConfig.AddDDDBaseServices` → `AddDddEntityFramework<TContext>()`;
+    `DddConfig.ConfigDDDEvents` → `AddDddBase(o => o.ScanAssemblies(...))`.
+  An `[Obsolete]` reflection test locks this list and the stays-in-2.0 list (domain,
+  specification, pagination, DTO, query extensions, new abstractions carry no attribute).
+
 ### Changed
 
 - Correction: 1.10.0 was never published (not on nuget.org), so the
