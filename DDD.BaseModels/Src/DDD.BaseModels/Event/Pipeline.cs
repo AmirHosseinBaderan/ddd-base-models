@@ -1,5 +1,6 @@
 namespace DDD.BaseModels;
 
+[Obsolete("Use IUnitOfWork.SaveChangesAsync (post-commit dispatch) instead of PipelineExtensions.BeforeSaveChanges. See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS002")]
 public static class PipelineExtensions
 {
     /// <summary>

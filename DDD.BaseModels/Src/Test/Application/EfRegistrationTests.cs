@@ -107,4 +107,29 @@ public class EfRegistrationTests
             await connection.DisposeAsync();
         }
     }
+    [Fact]
+    public void AddDddEntityFramework_DifferentContext_ThrowsNamingBoth()
+    {
+        var services = new ServiceCollection();
+        services.AddDddEntityFramework<TestDbContext>();
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => services.AddDddEntityFramework<CrudTestDbContext>());
+
+        Assert.Contains(nameof(TestDbContext), exception.Message);
+        Assert.Contains(nameof(CrudTestDbContext), exception.Message);
+        Assert.Contains("one DDD EF context per service provider", exception.Message);
+    }
+
+    [Fact]
+    public void AddDddEntityFramework_SameContextTwice_StaysIdempotent()
+    {
+        var services = new ServiceCollection();
+        services.AddDddEntityFramework<TestDbContext>();
+        services.AddDddEntityFramework<TestDbContext>();
+
+        Assert.Single(services, d => d.ServiceType == typeof(IUnitOfWork));
+        Assert.Single(services, d => d.ServiceType == typeof(DddEntityFrameworkOptions));
+    }
+
 }

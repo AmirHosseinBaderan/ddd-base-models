@@ -20,6 +20,7 @@ service, the Specification pattern, pagination helpers, and a dynamic DTO builde
 9. [Pagination](#9-pagination)
 10. [Dynamic DTO Builder](#10-dynamic-dto-builder)
 11. [Class Reference](#11-class-reference)
+12. [Migrating from IBaseCud](#12-migrating-from-ibasecud)
 
 ---
 
@@ -110,6 +111,12 @@ Rules worth knowing:
   `DeleteAndSaveAsync`); rich aggregates use `IRepository<T>` + `IUnitOfWork`, or
   `ITransactionRunner` when a transaction boundary is needed.
 - Custom `TimeProvider`: register it **before** `AddDddBase()` (which try-adds the system clock).
+- Calling `DbContext.SaveChangesAsync` directly bypasses `EfUnitOfWork`: pending events are not
+  dispatched until a later save through the unit of work.
+- Events raised by handlers during dispatch are enqueued for the next pass (own-context aggregates
+  only — handlers have their own DbContext in their fresh scope), never dispatched in the same pass.
+- Mixing legacy `IBaseCud` (§5) and the unit of work in one scope is allowed but discouraged: two
+  event-timing mechanisms over one shared change tracker.
 
 ## 3. Domain Model
 
@@ -456,6 +463,133 @@ order.ToDtoBuilder().ApplyProfile(new OrderProfile()).Build();
 - `DddConfig.ConfigDDDEvents(assembly)` — registers the event dispatcher and handlers.
 
 ---
+
+## 12. Migrating from IBaseCud
+
+Phase 3 marks the 1.x persistence/event/registration surface `[Obsolete]` (warning only, never an
+error in 1.x). Three diagnostic ids let you suppress per category while migrating:
+`DDDOBS001` persistence API (`IBaseCud`, `IFluentCud`, `IFluentCudOperation`, `CudTransactionOptions`),
+`DDDOBS002` event dispatch helpers (`PipelineExtensions`),
+`DDDOBS003` registration helpers (`AddDDDBaseServices`, `ConfigDDDEvents`).
+Everything marked is removed in 2.0. Domain types, specifications, pagination, DTO types,
+`QueryExtension`/`SpecificationEvaluator`, and the §2 abstractions are **not** obsolete.
+
+| Old call | New call |
+|---|---|
+| `IBaseCud.InsertAsync(entity)` | `ICrudService.AddAndSaveAsync(entity)`, or `IRepository.Add` + `IUnitOfWork.SaveChangesAsync` |
+| `IBaseCud.UpdateAsync(tracked)` | mutate the tracked instance + `IUnitOfWork.SaveChangesAsync` (or `ICrudService.UpdateAndSaveAsync`) |
+| `IBaseCud.UpdateAsync(detached)` | `ICrudService.UpdateDetachedAndSaveAsync` (explicit full-row overwrite) |
+| `IBaseCud.DeleteAsync(id)` | `ICrudService.DeleteAndSaveAsync(id)`, or `IRepository.GetAsync` + `Remove` + save |
+| `BeginTransactionAsync` / `CommitAsync` / `RollbackAsync` | `ITransactionRunner.ExecuteAsync(work)` |
+| callback `UpdateAsync<TResult>(id, …)` / `InsertAsync<TResult>(…)` | plain handler code (below) |
+| fluent `.DispatchEvent(...)` / `PipelineExtensions.BeforeSaveChanges` | raise events on the aggregate (`AddEvent` in behavior methods); dispatch happens after commit |
+| `AddDDDBaseServices()` | `AddDddEntityFramework<TContext>()` |
+| `ConfigDDDEvents(assembly)` | `AddDddBase(o => o.ScanAssemblies(assembly))` |
+
+**Simple insert**
+
+```csharp
+// Before
+await _cud.InsertAsync(order);
+
+// After (simple CRUD entity)
+var result = await crud.AddAndSaveAsync(order);
+if (!result.IsSuccess) return BadRequest(result.Error);
+
+// After (aggregate with behavior) — no implicit save anywhere
+repository.Add(order);
+await unitOfWork.SaveChangesAsync(ct);
+```
+
+**Update: tracked vs detached**
+
+```csharp
+// Before: one UpdateAsync for both cases (blind full-row overwrite when detached)
+await _cud.UpdateAsync(order);
+
+// After: tracked instance — mutate it, tracking detects the change
+order.ChangeQuantity(3);
+await unitOfWork.SaveChangesAsync(ct);        // or crud.UpdateAndSaveAsync(order)
+
+// After: detached instance — explicitly named full-row path
+await crud.UpdateDetachedAndSaveAsync(order);
+```
+
+**Delete by id**
+
+```csharp
+// Before (object id, missing id silently succeeded)
+await _cud.DeleteAsync(order.Id);
+
+// After (typed EntityId; missing id is NotFound, not silent success)
+var result = await crud.DeleteAndSaveAsync(order.Id);
+if (result.Error?.Kind == ErrorKind.NotFound) return NotFound();
+```
+
+**Transaction**
+
+```csharp
+// Before: manual pairing via _autoSave state
+await _cud.BeginTransactionAsync();
+await _cud.InsertAsync(order);
+await _cud.CommitAsync();
+
+// After: one runner call owns begin/work/save/commit (joining an ambient
+// transaction instead of nesting when one is already active)
+return await runner.ExecuteAsync(async token =>
+{
+    repository.Add(order);
+    return Result.Success(order.Id.Value);
+}, cancellationToken: ct);
+```
+
+**Callback `UpdateAsync<TResult>` → five-line handler**
+
+```csharp
+// Before
+var result = await _cud.UpdateAsync(id,
+    notFound: () => Result.Failure(Error.NotFound("Order.NotFound", "Missing.")),
+    final: updated => updated is null ? Result.Failure(...) : Result.Success(updated.Id),
+    update: order => { order.ChangeQuantity(3); return order; });
+
+// After
+var order = await repository.GetAsync(id, ct);
+if (order is null) return Result.Failure(Error.NotFound("Order.NotFound", "Missing."));
+order.ChangeQuantity(3);
+await unitOfWork.SaveChangesAsync(ct);
+return Result.Success(order.Id.Value);
+```
+
+**Fluent `DispatchEvent` → raise on the aggregate**
+
+```csharp
+// Before: dispatches immediately, before commit (and again via the pipeline if both are used)
+await _fluent.AddAsync(order).DispatchEvent(() => new OrderCreatedEvent(order.Id));
+
+// After: raise in the behavior method; the unit of work dispatches once, after commit
+public class Order : AggregateRootBase
+{
+    public void MarkPlaced() { /* ... */ AddEvent(new OrderCreatedEvent(Id)); }
+}
+// handler/service: order.MarkPlaced(); repository.Add(order); await unitOfWork.SaveChangesAsync(ct);
+```
+
+**Behavior differences to expect**
+
+- `bool false` splits in two: expected business failures come back as `Result`/`Error`
+  (`NotFound`, `Validation`, `Conflict`, ...); unexpected failures and cancellation **throw**
+  instead of returning `false`.
+- Deleting a missing id is now `ErrorKind.NotFound`, not silent success.
+- Tracked update no longer calls `Update()`; detached full-row overwrite must be named
+  (`UpdateDetachedAndSaveAsync`) and throws `InvalidOperationException` if you pass a detached
+  instance to the tracked path.
+- Events fire **once, after commit**, never before it. A handler failure after commit throws
+  `DomainEventDispatchException` (`Committed == true`): the data is written, so do not blindly
+  retry the operation — drain retained events with `DispatchPendingEventsAsync()`.
+- Only a concurrency-token conflict maps to `ErrorKind.Conflict`; other database errors
+  (including unique-constraint violations) propagate as exceptions.
+- Registration helpers are idempotent, and a second `AddDddEntityFramework<TOther>()` with a
+  different context type now throws (one DDD EF context per provider).
 
 ## Notes & Conventions
 - All CUD services are **scoped**; resolve them per request.

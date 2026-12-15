@@ -15,6 +15,7 @@ namespace DDD.BaseModels.Service;
 /// await _cud.AddAsync(entity)
 ///     .DispatchEvent(condition, whenTrue: () => new CreatedEvent(), whenFalse: () => new SkippedEvent());
 /// </example>
+[Obsolete("Use IUnitOfWork, ITransactionRunner, IRepository<T> or ICrudService<T> (DDD.BaseModels.Application) and raise events on the aggregate instead of IFluentCud. See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS001")]
 public interface IFluentCud<TContext, TEntity> : IAsyncDisposable
     where TEntity : BaseEntity
     where TContext : DbContext
@@ -82,6 +83,7 @@ public interface IFluentCud<TContext, TEntity> : IAsyncDisposable
 /// underlying CUD operation) and supports chaining one or more <c>DispatchEvent</c> calls
 /// that are executed after the CUD operation completes.
 /// </summary>
+[Obsolete("Raise events on the aggregate and let the unit of work dispatch after commit instead of DispatchEvent. See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS001")]
 public interface IFluentCudOperation<TContext, TEntity>
     where TEntity : BaseEntity
     where TContext : DbContext

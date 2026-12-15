@@ -16,6 +16,7 @@ namespace DDD.BaseModels.Service;
 ///     new CudTransactionOptions { IsolationLevel = IsolationLevel.Serializable });
 /// </code>
 /// </example>
+[Obsolete("Use TransactionOptions with ITransactionRunner instead of CudTransactionOptions. See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS001")]
 public sealed record CudTransactionOptions
 {
     /// <summary>

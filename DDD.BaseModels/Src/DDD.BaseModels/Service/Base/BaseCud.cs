@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DDD.BaseModels.Service;
 
+#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003 // Legacy 1.x implementation retained unchanged until its 2.0 deletion (Phase 3 obsolete attributes); scoped to this file only.
 internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TContext, TEntity>> logger)
     : IBaseCud<TContext, TEntity> where TEntity : BaseEntity where TContext : DbContext
 {
@@ -470,3 +471,4 @@ internal class BaseCud<TContext, TEntity>(TContext context, ILogger<IBaseCud<TCo
         Func<TEntity, TEntity> update, CancellationToken cancellationToken = default)
         => UpdateAsync<TResult>((object)id, notFound, final, update, cancellationToken);
 }
+#pragma warning restore CS0618, DDDOBS001, DDDOBS002, DDDOBS003

@@ -70,7 +70,7 @@ Follow `write-tests` skill plus these rules:
 dotnet build DDD.BaseModels.sln
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~<NewTestClassOrName>"
 dotnet test Src/Test/Test.csproj --filter "FullyQualifiedName~Test.Cud"   # affected area
-dotnet test DDD.BaseModels.sln                                            # full suite (91 tests on main)
+dotnet test DDD.BaseModels.sln                                            # full suite (all TFMs)
 ```
 
 Note: `dotnet format --verify-no-changes` fails on pre-existing whitespace in

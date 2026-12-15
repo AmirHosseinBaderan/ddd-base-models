@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Test.Infrastructure;
 using Xunit;
 
+#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003 // Legacy 1.x APIs under regression test until their 2.0 deletion; scoped to this file only.
+
 namespace Test.Events;
 
 public class DomainEventTests
@@ -189,3 +191,4 @@ sealed class SecondRecordingHandler : IDomainEventHandler<SampleEvent>
         return Task.CompletedTask;
     }
 }
+#pragma warning restore CS0618, DDDOBS001, DDDOBS002, DDDOBS003
