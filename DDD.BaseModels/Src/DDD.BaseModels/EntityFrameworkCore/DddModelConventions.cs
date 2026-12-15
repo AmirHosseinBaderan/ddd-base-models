@@ -44,7 +44,10 @@ public static class DddEfServiceCollectionExtensions
     /// open-generic <see cref="IRepository{T}"/> / <see cref="ICrudService{T}"/>
     /// pairs. Services only — interceptors are attached to the consumer's
     /// context via <see cref="AddDddInterceptors"/> on the AddDbContext call.
-    /// Idempotent: repeated calls keep the first registrations (TryAdd-based).</summary>
+    /// Idempotent for the same <typeparamref name="TContext"/> (TryAdd-based,
+    /// first registration wins). A second call with a different TContext throws
+    /// <see cref="InvalidOperationException"/> naming both contexts: only one
+    /// DDD EF context per service provider is supported.</summary>
     /// <typeparam name="TContext">The consumer's DbContext type.</typeparam>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Optional feature-flag configuration.</param>
@@ -54,6 +57,24 @@ public static class DddEfServiceCollectionExtensions
         Action<DddEntityFrameworkOptions>? configure = null)
         where TContext : DbContext
     {
+        // One DDD EF context per provider: the DbContext forwarding registration
+        // can only bind one context type. A second call with a different
+        // TContext fails fast instead of silently keeping the first binding;
+        // the same TContext stays idempotent (TryAdd below).
+        var existing = services.FirstOrDefault(d => d.ServiceType == typeof(IUnitOfWork));
+        if (existing?.ImplementationType is { IsGenericType: true } registeredType)
+        {
+            var registeredContext = registeredType.GetGenericArguments()[0];
+            if (registeredContext != typeof(TContext))
+            {
+                throw new InvalidOperationException(
+                    $"AddDddEntityFramework<{registeredContext.Name}>() has already been registered in this service collection. " +
+                    "Only one DDD EF context per service provider is supported " +
+                    $"(already registered: {registeredContext.FullName}; requested: {typeof(TContext).FullName}). " +
+                    "Use a separate service provider per context.");
+            }
+        }
+
         if (services.All(d => d.ServiceType != typeof(DddEntityFrameworkOptions)))
         {
             var options = new DddEntityFrameworkOptions();
