@@ -51,6 +51,7 @@ public static class DddConfig
 
         return services;
     }
+    [Obsolete("Use AddDddEntityFramework<TContext>() instead of AddDDDBaseServices(). See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS003")]
     public static IServiceCollection AddDDDBaseServices(this IServiceCollection services)
     {
         services.AddScoped(typeof(IBaseCud<,>), typeof(BaseCud<,>));
@@ -59,6 +60,7 @@ public static class DddConfig
         return services;
     }
 
+    [Obsolete("Use AddDddBase(o => o.ScanAssemblies(...)) instead of ConfigDDDEvents(...). See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS003")]
     public static void ConfigDDDEvents(this IServiceCollection services,Assembly  assembly)
     {
         // Base

@@ -1,5 +1,6 @@
 namespace DDD.BaseModels.Service;
 
+[Obsolete("Use IUnitOfWork, ITransactionRunner, IRepository<T> or ICrudService<T> (DDD.BaseModels.Application) instead of IBaseCud. See README: Migrating from IBaseCud.", false, DiagnosticId = "DDDOBS001")]
 public interface IBaseCud<TContext, TEntity> : IAsyncDisposable where TEntity : BaseEntity where TContext : DbContext
 {
     Task<bool> InsertAsync(TEntity entity, CancellationToken cancellationToken = default);

@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Test.Infrastructure;
 using Xunit;
 
+#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003 // Legacy 1.x APIs under regression test until their 2.0 deletion; scoped to this file only.
+
 namespace Test.Cud;
 
 /// <summary>Holds a FluentCud backed by an in-memory SQLite database and a dispatcher with the test handler.</summary>
@@ -273,3 +275,4 @@ public class FluentCudTests
     }
 
 }
+#pragma warning restore CS0618, DDDOBS001, DDDOBS002, DDDOBS003

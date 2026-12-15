@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DDD.BaseModels.Service;
 
+#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003 // Legacy 1.x implementation retained unchanged until its 2.0 deletion (Phase 3 obsolete attributes); scoped to this file only.
 internal sealed class FluentCud<TContext, TEntity>(
     IBaseCud<TContext, TEntity> cud,
     IDomainEventDispatcher dispatcher)
@@ -163,3 +164,4 @@ internal sealed class FluentCudOperation<TContext, TEntity>(
         return success;
     }
 }
+#pragma warning restore CS0618, DDDOBS001, DDDOBS002, DDDOBS003

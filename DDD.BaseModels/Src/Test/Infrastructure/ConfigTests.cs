@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Test.Events;
 using Xunit;
 
+#pragma warning disable CS0618, DDDOBS001, DDDOBS002, DDDOBS003 // Legacy 1.x APIs under regression test until their 2.0 deletion; scoped to this file only.
+
 namespace Test.Infrastructure;
 
 /// <summary>Tests for the consumer-facing registration helpers in DddConfig.</summary>
@@ -149,3 +151,4 @@ public class ConfigTests
     }
 
 }
+#pragma warning restore CS0618, DDDOBS001, DDDOBS002, DDDOBS003
